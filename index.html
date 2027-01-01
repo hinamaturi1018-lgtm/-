@@ -521,6 +521,13 @@
 
         const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
+        // 日程ごとの利用可能時間（1日目: 13:00〜24:00, 2日目: 0:00〜24:00, 3日目: 0:00〜8:00）
+        function getHoursForDay(day) {
+            if (day === 1) return Array.from({ length: 11 }, (_, i) => i + 13); // 13..23
+            if (day === 3) return Array.from({ length: 8 }, (_, i) => i);       // 0..7
+            return HOURS;                                                        // 0..23
+        }
+
         const DEFAULT_STUDIOS = [
             { id: 'main-a', name: '本館A', area: 'main', hasKeyboard: true, hasSynth: true, memo: '' },
             { id: 'main-b', name: '本館B', area: 'main', hasKeyboard: true, hasSynth: false, memo: '' },
@@ -814,12 +821,12 @@
             headHtml += `</tr>`;
             head.innerHTML = headHtml;
 
-            // ボディ行（0:00〜23:00）
+            // ボディ行（日程ごとの利用可能時間）
             body.innerHTML = '';
             let freeCount = 0;
             let bookedCount = 0;
 
-            HOURS.forEach(hour => {
+            getHoursForDay(state.currentDay).forEach(hour => {
                 const tr = document.createElement('tr');
                 const timeTd = document.createElement('td');
                 timeTd.className = 'sticky-col bg-white border-r border-slate-200 px-2 py-2 text-[11px] font-bold text-slate-500 text-center whitespace-nowrap';
@@ -1148,8 +1155,10 @@
                     }
 
                     let placed = false;
-                    // 2時間ごとの交代枠で空き部屋を探す
-                    for (let hour = startHour; hour + 1 < endHour && !placed; hour += 2) {
+                    // 2時間ごとの交代枠で空き部屋を探す（1日目は13時以降のみ）
+                    const dayStart = day === 1 ? Math.max(startHour, 13) : startHour;
+                    const dayEnd = day === 3 ? Math.min(endHour, 8) : endHour;
+                    for (let hour = dayStart; hour + 1 < dayEnd && !placed; hour += 2) {
                         if (hasMemberConflict(day, hour, band.members || []) || hasMemberConflict(day, hour + 1, band.members || [])) continue;
 
                         for (const st of eligibleStudios) {
