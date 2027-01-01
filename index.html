@@ -348,7 +348,7 @@
                     <ul class="text-[11px] text-slate-600 list-disc list-inside mt-1 space-y-0.5">
                         <li>キーボード／シンセ使用バンドは機材が揃った部屋のみ割り振り（絶対条件）</li>
                         <li>1日目と2日目でなるべく1回ずつ、連続する<strong>2時間ごとの交代</strong>で割り振り</li>
-                        <li>「別室練習（ホール）」のバンドは予約表の枠を使わず「ホール（別室）」に割り振り</li>
+                        <li>「別室練習（ホール）」のバンドは予約表の枠を使わず、<strong>2日目のみ</strong>「ホール（別室）」に割り振り</li>
                     </ul>
                 </div>
 
@@ -487,14 +487,12 @@
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'keion-camp-studio';
 
         const customFirebaseConfig = {
-            
-        　　　apiKey: "AIzaSyAxm3hXfFbW0JrcTdmkhrD8em20qyvMklA",
-     　       authDomain: "stdio-b1eb9.firebaseapp.com",
-              projectId: "stdio-b1eb9",
-              storageBucket: "stdio-b1eb9.firebasestorage.app",
-              messagingSenderId: "946725193473",
-              appId: "1:946725193473:web:a5edfab1c9748fb679bd00"
-
+  apiKey: "AIzaSyAxm3hXfFbW0JrcTdmkhrD8em20qyvMklA",
+  authDomain: "stdio-b1eb9.firebaseapp.com",
+  projectId: "stdio-b1eb9",
+  storageBucket: "stdio-b1eb9.firebasestorage.app",
+  messagingSenderId: "946725193473",
+  appId: "1:946725193473:web:a5edfab1c9748fb679bd00"
         };
 
         const firebaseConfig = typeof __firebase_config !== 'undefined'
@@ -1241,6 +1239,8 @@
 
                 for (const band of state.bands) {
                     const isHallBand = !!band.isPrivate;
+                    if (isHallBand && day !== 2) continue;
+
                     const eligibleStudios = isHallBand
                         ? [{ id: 'hall', name: 'ホール（別室）' }]
                         : state.studios.filter(st => {
