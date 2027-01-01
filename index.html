@@ -481,11 +481,12 @@
         import { getFirestore, collection, doc, setDoc, deleteDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         // ==========================================
-        // 設定
+        // 設定 & 状態管理
         // ==========================================
         const ADMIN_PIN = '1234';
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'keion-camp-studio';
 
+        // ご自身のFirebase設定に置き換えてください
         const customFirebaseConfig = {
   apiKey: "AIzaSyAxm3hXfFbW0JrcTdmkhrD8em20qyvMklA",
   authDomain: "stdio-b1eb9.firebaseapp.com",
@@ -495,66 +496,40 @@
   appId: "1:946725193473:web:a5edfab1c9748fb679bd00"
         };
 
-        const firebaseConfig = typeof __firebase_config !== 'undefined'
-            ? JSON.parse(__firebase_config)
-            : customFirebaseConfig;
-
         const DEFAULT_STUDIOS = [
-            { id: 'hon-a', name: '本館 A', hasKeyboard: true, hasSynth: true, memo: '本館' },
-            { id: 'hon-b', name: '本館 B', hasKeyboard: true, hasSynth: false, memo: '本館' },
-            { id: 'bek-a', name: '別館 A', hasKeyboard: false, hasSynth: false, memo: '別館' },
-            { id: 'bek-b', name: '別館 B', hasKeyboard: true, hasSynth: true, memo: '別館' },
+            { id: 'main-a', name: '本館A', hasKeyboard: true, hasSynth: true, note: '常設キーボード・シンセ' },
+            { id: 'main-b', name: '本館B', hasKeyboard: true, hasSynth: false, note: 'キーボードあり' },
+            { id: 'annex-a', name: '別館A', hasKeyboard: false, hasSynth: false, note: '' },
+            { id: 'annex-b', name: '別館B', hasKeyboard: false, hasSynth: false, note: '' },
         ];
 
-        // ==========================================
-        // アプリ状態
-        // ==========================================
         const state = {
-            mode: 'user',           // 'user' | 'personal' | 'admin'
+            mode: 'user', // 'user' | 'personal' | 'admin'
+            adminTab: 'timetable',
             adminUnlocked: false,
-            adminTab: 'timetable',  // 'timetable' | 'bands' | 'members' | 'studios' | 'blocks' | 'auto'
             currentDay: 1,
             searchQuery: '',
+            selectedPersonalName: '',
+            activeSlot: null,
+            activeDetailId: null,
+            confirmCallback: null,
             studios: [...DEFAULT_STUDIOS],
             bands: [],
             bookings: [],
             blocks: [],
-            activeSlot: null,       // { day, studioId, hour }
-            activeDetailId: null,
-            confirmCallback: null,
-            selectedPersonalName: '',
         };
 
         let db = null;
         let auth = null;
-        let currentUser = null;
+        let user = null;
 
         // ==========================================
-        // ユーティリティ
+        // ユーティリティ関数
         // ==========================================
         function escapeHtml(str) {
-            return String(str ?? '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;')
-                .replace(/'/g, '&#39;');
-        }
-
-        function showToast(msg, isError = false) {
-            const el = document.getElementById('toast');
-            el.textContent = msg;
-            el.className = `fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-lg ${isError ? 'bg-red-600' : 'bg-slate-900'}`;
-            el.classList.remove('hidden');
-            clearTimeout(showToast._t);
-            showToast._t = setTimeout(() => el.classList.add('hidden'), 3000);
-        }
-
-        function openConfirm(title, message, onOk) {
-            document.getElementById('confirm-title').textContent = title;
-            document.getElementById('confirm-message').textContent = message;
-            state.confirmCallback = onOk;
-            document.getElementById('confirm-modal').classList.remove('hidden');
+            return String(str || '').replace(/[&<>"']/g, s => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[s]));
         }
 
         function getDayHours(day) {
@@ -564,219 +539,204 @@
             return Array.from({ length: 24 }, (_, i) => i);                   // 0..23
         }
 
-        function sortStudios(a, b) {
+        function sortStudios(studios) {
             const rank = (st) => {
-                const txt = `${st.name || ''} ${st.memo || ''}`;
-                if (txt.includes('本館')) return 0;
-                if (txt.includes('別館')) return 1;
+                const text = `${st.name || ''} ${st.note || ''}`;
+                if (text.includes('本館')) return 0;
+                if (text.includes('別館')) return 1;
                 return 2;
             };
-            const ra = rank(a);
-            const rb = rank(b);
-            if (ra !== rb) return ra - rb;
-            return (a.name || a.id || '').localeCompare(b.name || b.id || '', 'ja');
+            return [...studios].sort((a, b) => rank(a) - rank(b) || (a.name || '').localeCompare(b.name || '', 'ja'));
         }
 
-        function getStudioDisplayName(studioId) {
-            if (studioId === 'hall') return 'ホール（別室）';
-            return state.studios.find(s => s.id === studioId)?.name || studioId;
+        function findBlock(day, studioId, hour) {
+            return state.blocks.find(b =>
+                Number(b.day) === Number(day) &&
+                (b.studioId === 'all' || b.studioId === studioId) &&
+                Number(hour) >= Number(b.startHour) &&
+                Number(hour) < Number(b.endHour)
+            );
         }
 
-        function colRef(name) {
-            return collection(db, 'artifacts', appId, 'public', 'data', name);
+        function showToast(msg, isError = false) {
+            const el = document.getElementById('toast');
+            if (!el) return;
+            el.textContent = msg;
+            el.className = `fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-white text-xs font-bold shadow-lg transition-all ${isError ? 'bg-red-600' : 'bg-slate-900'}`;
+            el.classList.remove('hidden');
+            clearTimeout(window.__toastTimer);
+            window.__toastTimer = setTimeout(() => el.classList.add('hidden'), 3000);
         }
 
-        function setSyncStatus(status, text) {
+        function openConfirm(title, message, onOk) {
+            document.getElementById('confirm-title').textContent = title;
+            document.getElementById('confirm-message').textContent = message;
+            state.confirmCallback = onOk;
+            document.getElementById('confirm-modal').classList.remove('hidden');
+        }
+
+        function setSyncStatus(text, colorClass) {
             const el = document.getElementById('sync-status');
-            if (status === 'ok') {
-                el.className = 'text-[11px] font-bold text-emerald-600 flex items-center gap-1.5 mt-0.5';
-                el.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span> ${escapeHtml(text)}`;
-            } else if (status === 'error') {
-                el.className = 'text-[11px] font-bold text-red-600 flex items-center gap-1.5 mt-0.5';
-                el.innerHTML = `<span class="w-2 h-2 rounded-full bg-red-500 inline-block"></span> ${escapeHtml(text)}`;
-            } else {
-                el.className = 'text-[11px] font-bold text-slate-400 flex items-center gap-1.5 mt-0.5';
-                el.innerHTML = `<span class="w-2 h-2 rounded-full bg-slate-300 inline-block"></span> ${escapeHtml(text)}`;
+            if (!el) return;
+            el.innerHTML = `<span class="w-2 h-2 rounded-full ${colorClass} inline-block"></span> ${escapeHtml(text)}`;
+        }
+
+        function parseBandText(raw) {
+            const lines = (raw || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            let bandName = '';
+            const members = [];
+            for (const line of lines) {
+                const nameMatch = line.match(/^バンド名[：:]\s*(.+)$/);
+                if (nameMatch) {
+                    bandName = nameMatch[1].trim();
+                    continue;
+                }
+                const mMatch = line.match(/^\d+年[\s　]+[A-Za-z./]+[\s　]+(.+)$/);
+                if (mMatch) {
+                    const cleaned = mMatch[1].replace(/[（(][^）)]*[）)]/g, '').trim();
+                    if (cleaned) members.push(cleaned);
+                }
             }
+            return { bandName, members: [...new Set(members)] };
+        }
+
+        function getAllMemberNames() {
+            const set = new Set();
+            state.bands.forEach(b => (b.members || []).forEach(m => { if (m && m.trim()) set.add(m.trim()); }));
+            state.bookings.forEach(bk => {
+                if (bk.type === 'solo' && bk.soloName) set.add(bk.soloName.trim());
+                if (bk.type === 'band') (bk.members || []).forEach(m => { if (m && m.trim()) set.add(m.trim()); });
+            });
+            return [...set].sort((a, b) => a.localeCompare(b, 'ja'));
+        }
+
+        // ==========================================
+        // Firebase 初期化 & CRUD
+        // ==========================================
+        function getColPath(name) {
+            return `artifacts/${appId}/public/data/${name}`;
         }
 
         async function safeSetDoc(colName, id, data) {
-            if (!db || !currentUser) {
-                showToast('同期準備中です。少し待ってからお試しください。', true);
+            if (!db || !user) {
+                showToast('同期準備中です。しばらくお待ちください', true);
                 return false;
             }
             try {
-                await setDoc(doc(colRef(colName), id), data);
+                await setDoc(doc(db, getColPath(colName), id), data);
                 return true;
-            } catch (err) {
-                console.error(err);
-                showToast(`保存エラー: ${err.code || err.message}`, true);
+            } catch (e) {
+                console.error(e);
+                showToast(`保存エラー: ${e.code || e.message}`, true);
                 return false;
             }
         }
 
         async function safeDeleteDoc(colName, id) {
-            if (!db || !currentUser) {
-                showToast('同期準備中です。少し待ってからお試しください。', true);
+            if (!db || !user) {
+                showToast('同期準備中です。しばらくお待ちください', true);
                 return false;
             }
             try {
-                await deleteDoc(doc(colRef(colName), id));
+                await deleteDoc(doc(db, getColPath(colName), id));
                 return true;
-            } catch (err) {
-                console.error(err);
-                showToast(`削除エラー: ${err.code || err.message}`, true);
+            } catch (e) {
+                console.error(e);
+                showToast(`削除エラー: ${e.code || e.message}`, true);
                 return false;
             }
         }
 
-        function findBlock(day, studioId, hour) {
-            return state.blocks.find(bl =>
-                Number(bl.day) === Number(day) &&
-                (bl.studioId === 'all' || bl.studioId === studioId) &&
-                Number(bl.startHour) <= Number(hour) &&
-                Number(hour) < Number(bl.endHour)
-            );
-        }
-
-        function findBooking(day, studioId, hour) {
-            return state.bookings.find(b =>
-                Number(b.day) === Number(day) &&
-                b.studioId === studioId &&
-                Number(b.hour) === Number(hour)
-            );
-        }
-
-        function getMemberConflicts(day, hour, members, excludeStudioId = null) {
-            const set = new Set((members || []).map(m => m.trim()).filter(Boolean));
-            if (set.size === 0) return [];
-            const conflicts = [];
-            state.bookings.forEach(bk => {
-                if (Number(bk.day) !== Number(day) || Number(bk.hour) !== Number(hour)) return;
-                if (excludeStudioId && bk.studioId === excludeStudioId) return;
-                const bkMembers = bk.type === 'solo' ? [bk.soloName] : (bk.members || []);
-                bkMembers.forEach(m => {
-                    if (set.has(m)) {
-                        conflicts.push(`${m}（${getStudioDisplayName(bk.studioId)}）`);
-                    }
-                });
-            });
-            return [...new Set(conflicts)];
-        }
-
-        function getAllMembers() {
-            const map = new Map();
-            state.bands.forEach(band => {
-                (band.members || []).forEach(m => {
-                    const name = m.trim();
-                    if (!name) return;
-                    if (!map.has(name)) map.set(name, { name, bands: [] });
-                    map.get(name).bands.push(band.name);
-                });
-            });
-            state.bookings.forEach(bk => {
-                if (bk.type === 'solo' && bk.soloName) {
-                    const name = bk.soloName.trim();
-                    if (!map.has(name)) map.set(name, { name, bands: [] });
-                }
-            });
-            return [...map.values()].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
-        }
-
-        // ==========================================
-        // Firebase 初期化 & 購読
-        // ==========================================
         function initFirebase() {
             try {
-                const app = initializeApp(firebaseConfig);
+                const config = typeof __firebase_config !== 'undefined'
+                    ? JSON.parse(__firebase_config)
+                    : customFirebaseConfig;
+                const app = initializeApp(config);
                 auth = getAuth(app);
                 db = getFirestore(app);
 
-                onAuthStateChanged(auth, (user) => {
-                    if (user) {
-                        currentUser = user;
-                        setSyncStatus('ok', 'リアルタイム同期中');
+                onAuthStateChanged(auth, (u) => {
+                    if (u) {
+                        user = u;
+                        setSyncStatus('リアルタイム同期中', 'bg-emerald-500');
                         subscribeCollections();
                     }
                 });
 
-                signInAnonymously(auth).catch(err => {
-                    console.error('Auth Error:', err);
-                    setSyncStatus('error', '認証エラー');
+                signInAnonymously(auth).catch((err) => {
+                    console.error(err);
+                    setSyncStatus('同期エラー', 'bg-red-500');
                 });
             } catch (err) {
-                console.error('Firebase Init Error:', err);
-                setSyncStatus('error', '同期エラー');
+                console.error(err);
+                setSyncStatus('同期エラー', 'bg-red-500');
             }
         }
 
         function subscribeCollections() {
             const onErr = (err) => {
-                console.error('Snapshot Error:', err);
-                setSyncStatus('error', err.code === 'permission-denied' ? '権限エラー(ルール確認)' : '同期エラー');
+                console.error(err);
+                setSyncStatus('同期エラー', 'bg-red-500');
             };
-
-            onSnapshot(colRef('studios'), (snap) => {
-                if (!snap.empty) {
-                    state.studios = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort(sortStudios);
-                } else {
-                    state.studios = [...DEFAULT_STUDIOS].sort(sortStudios);
-                }
+            onSnapshot(collection(db, getColPath('studios')), (snap) => {
+                const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                state.studios = sortStudios(list.length > 0 ? list : DEFAULT_STUDIOS);
                 render();
             }, onErr);
-
-            onSnapshot(colRef('bands'), (snap) => {
-                state.bands = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ja'));
+            onSnapshot(collection(db, getColPath('bands')), (snap) => {
+                state.bands = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                 render();
             }, onErr);
-
-            onSnapshot(colRef('bookings'), (snap) => {
+            onSnapshot(collection(db, getColPath('bookings')), (snap) => {
                 state.bookings = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                 render();
             }, onErr);
-
-            onSnapshot(colRef('blocks'), (snap) => {
-                state.blocks = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => (Number(a.day) - Number(b.day)) || (Number(a.startHour) - Number(b.startHour)));
+            onSnapshot(collection(db, getColPath('blocks')), (snap) => {
+                state.blocks = snap.docs.map(d => ({ id: d.id, ...d.data() }));
                 render();
             }, onErr);
         }
 
         // ==========================================
-        // 描画関数
+        // 描画関数群
         // ==========================================
         function render() {
-            // モードタブ見た目
+            // モードタブの見た目
             document.querySelectorAll('.mode-tab').forEach(btn => {
                 const active = btn.dataset.mode === state.mode;
-                btn.className = `mode-tab flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${active ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`;
+                btn.className = `mode-tab flex-1 sm:flex-none px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                    active ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                }`;
             });
 
             // 管理者サブタブ
-            document.getElementById('admin-subtabs').classList.toggle('hidden', state.mode !== 'admin');
+            const subtabs = document.getElementById('admin-subtabs');
+            if (state.mode === 'admin') {
+                subtabs.classList.remove('hidden');
+            } else {
+                subtabs.classList.add('hidden');
+            }
             document.querySelectorAll('.admin-tab').forEach(btn => {
                 const active = btn.dataset.admintab === state.adminTab;
-                btn.className = `admin-tab px-3 py-1.5 rounded-xl text-xs font-bold ${active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'}`;
+                btn.className = `admin-tab px-3 py-1.5 rounded-xl text-xs font-bold ${
+                    active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                }`;
             });
 
-            // 各セクション表示切替
-            const showTimetable = state.mode === 'user' || (state.mode === 'admin' && state.adminTab === 'timetable');
-            document.getElementById('view-timetable').classList.toggle('hidden', !showTimetable);
-            document.getElementById('view-personal').classList.toggle('hidden', state.mode !== 'personal');
-            document.getElementById('view-bands').classList.toggle('hidden', !(state.mode === 'admin' && state.adminTab === 'bands'));
-            document.getElementById('view-members').classList.toggle('hidden', !(state.mode === 'admin' && state.adminTab === 'members'));
-            document.getElementById('view-studios').classList.toggle('hidden', !(state.mode === 'admin' && state.adminTab === 'studios'));
-            document.getElementById('view-blocks').classList.toggle('hidden', !(state.mode === 'admin' && state.adminTab === 'blocks'));
-            document.getElementById('view-auto').classList.toggle('hidden', !(state.mode === 'admin' && state.adminTab === 'auto'));
+            // セクション表示切替
+            const views = ['timetable', 'personal', 'bands', 'members', 'studios', 'blocks', 'auto'];
+            views.forEach(v => document.getElementById(`view-${v}`)?.classList.add('hidden'));
 
-            // 日程タブ見た目
-            document.querySelectorAll('.day-tab').forEach(btn => {
-                const active = Number(btn.dataset.day) === state.currentDay;
-                btn.className = `day-tab px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all ${active ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'}`;
-            });
-
-            if (showTimetable) renderTimetable();
-            if (state.mode === 'personal') renderPersonalView();
-            if (state.mode === 'admin') {
+            if (state.mode === 'user') {
+                document.getElementById('view-timetable').classList.remove('hidden');
+                renderTimetable();
+            } else if (state.mode === 'personal') {
+                document.getElementById('view-personal').classList.remove('hidden');
+                renderPersonalView();
+            } else {
+                document.getElementById(`view-${state.adminTab}`)?.classList.remove('hidden');
+                if (state.adminTab === 'timetable') renderTimetable();
                 if (state.adminTab === 'bands') renderBandsAdmin();
                 if (state.adminTab === 'members') renderMembersAdmin();
                 if (state.adminTab === 'studios') renderStudiosAdmin();
@@ -786,409 +746,386 @@
         }
 
         function renderTimetable() {
-            const head = document.getElementById('timetable-head');
-            const body = document.getElementById('timetable-body');
-            const q = state.searchQuery.trim().toLowerCase();
+            const isAdmin = state.mode === 'admin';
+            const day = state.currentDay;
+            const hours = getDayHours(day);
+            const studios = sortStudios(state.studios);
+            const q = (state.searchQuery || '').trim().toLowerCase();
 
-            // ヘッダー（時間 + 本館→別館のスタジオ）
-            head.innerHTML = `
-                <tr>
-                    <th class="sticky left-0 z-10 bg-slate-50 border-r border-slate-200 px-3 py-2.5 text-left text-[11px] font-extrabold text-slate-500 w-20">時間</th>
-                    ${state.studios.map(st => `
-                        <th class="px-2 py-2 text-center border-r border-slate-200 last:border-r-0 min-w-[130px]">
-                            <div class="text-xs font-extrabold text-slate-900">${escapeHtml(st.name)}</div>
-                            <div class="text-[10px] font-bold text-slate-500 mt-0.5">
-                                ${st.hasKeyboard ? '🎹' : ''}${st.hasSynth ? ' 🎛️' : ''}${!st.hasKeyboard && !st.hasSynth ? '機材なし' : ''}
-                            </div>
-                        </th>
-                    `).join('')}
-                </tr>
-            `;
-
-            let bookedCount = 0;
-            let freeCount = 0;
-            body.innerHTML = '';
-
-            getDayHours(state.currentDay).forEach(hour => {
-                const tr = document.createElement('tr');
-                const timeTd = document.createElement('td');
-                timeTd.className = 'sticky left-0 z-10 bg-slate-50 border-r border-slate-200 px-2 py-3 text-center text-[11px] font-extrabold text-slate-600 whitespace-nowrap';
-                timeTd.textContent = `${hour}:00〜${hour + 1}:00`;
-                tr.appendChild(timeTd);
-
-                state.studios.forEach(st => {
-                    const td = document.createElement('td');
-                    td.className = 'p-1.5 border-r border-slate-200 last:border-r-0 align-middle';
-
-                    const block = findBlock(state.currentDay, st.id, hour);
-                    const bk = findBooking(state.currentDay, st.id, hour);
-
-                    if (block) {
-                        td.innerHTML = `<div class="stripe-bg rounded-xl px-2 py-3 text-center text-[11px] font-bold text-slate-600 border border-slate-300">${escapeHtml(block.reason || '利用不可')}</div>`;
-                    } else if (bk && (!bk.isPrivate || state.mode === 'admin')) {
-                        bookedCount++;
-                        const title = bk.type === 'solo' ? bk.soloName : bk.bandName;
-                        const sub = bk.type === 'solo' ? '個人練' : (bk.members || []).join(', ');
-                        const isMatch = q && (`${title} ${sub}`).toLowerCase().includes(q);
-                        const card = document.createElement('button');
-                        card.type = 'button';
-                        card.className = `w-full text-left rounded-xl px-2 py-2 border transition-all hover:shadow-sm ${
-                            bk.type === 'solo' ? 'bg-app-soloBg border-app-soloBorder' : 'bg-app-bandBg border-app-bandBorder'
-                        } ${q && !isMatch ? 'opacity-30' : ''} ${isMatch ? 'ring-2 ring-blue-600' : ''}`;
-                        card.innerHTML = `
-                            <div class="text-[11px] font-extrabold text-slate-900 truncate">
-                                ${bk.isPrivate ? '🔒 ' : ''}${escapeHtml(title)}
-                            </div>
-                            <div class="text-[10px] font-medium text-slate-600 truncate mt-0.5">${escapeHtml(sub)}</div>
-                        `;
-                        card.addEventListener('click', () => openDetailModal(bk.id));
-                        td.appendChild(card);
-                    } else {
-                        freeCount++;
-                        const btn = document.createElement('button');
-                        btn.type = 'button';
-                        btn.className = 'w-full rounded-xl py-3 text-[11px] font-bold text-slate-400 hover:bg-blue-50 hover:text-blue-600 border border-dashed border-slate-200 hover:border-blue-300 transition-colors';
-                        btn.textContent = '空き';
-                        btn.addEventListener('click', () => openBookingModal(state.currentDay, st.id, hour));
-                        td.appendChild(btn);
-                    }
-                    tr.appendChild(td);
-                });
-                body.appendChild(tr);
+            document.querySelectorAll('.day-tab').forEach(btn => {
+                const active = Number(btn.dataset.day) === day;
+                btn.className = `day-tab px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    active ? 'bg-blue-600 text-white shadow-sm' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`;
             });
 
+            const head = document.getElementById('timetable-head');
+            head.innerHTML = `<tr>
+                <th class="w-20 px-2 py-2.5 text-[11px] font-extrabold text-slate-500 border-r border-slate-200">時間</th>
+                ${studios.map(st => `
+                    <th class="px-2 py-2.5 text-xs font-extrabold text-slate-800 border-r border-slate-200 last:border-r-0">
+                        <div>${escapeHtml(st.name)}</div>
+                        <div class="text-[10px] font-medium text-slate-500 mt-0.5">
+                            ${st.hasKeyboard ? '🎹' : ''}${st.hasSynth ? '🎛️' : ''}${!st.hasKeyboard && !st.hasSynth ? '-' : ''}
+                        </div>
+                    </th>
+                `).join('')}
+            </tr>`;
+
+            const body = document.getElementById('timetable-body');
+            let bookedCount = 0;
+            let freeCount = 0;
+            const rows = [];
+
+            for (const hour of hours) {
+                const cells = studios.map(st => {
+                    const blk = findBlock(day, st.id, hour);
+                    if (blk) {
+                        return `<td class="p-1.5 border-r border-slate-200 last:border-r-0 stripe-bg text-center align-middle">
+                            <span class="text-[10px] font-bold text-slate-600">${escapeHtml(blk.reason || '利用不可')}</span>
+                        </td>`;
+                    }
+
+                    const bk = state.bookings.find(b =>
+                        Number(b.day) === day &&
+                        b.studioId === st.id &&
+                        Number(b.hour) === hour &&
+                        (!b.isPrivate || isAdmin)
+                    );
+
+                    if (bk) {
+                        bookedCount++;
+                        const band = bk.type === 'band' ? state.bands.find(x => x.id === bk.bandId) : null;
+                        const label = bk.type === 'solo' ? bk.soloName : bk.bandName;
+                        const match = q && (
+                            (label || '').toLowerCase().includes(q) ||
+                            (bk.members || []).some(m => (m || '').toLowerCase().includes(q))
+                        );
+                        const colorCls = bk.type === 'solo'
+                            ? 'bg-app-soloBg border-app-soloBorder text-amber-900'
+                            : 'bg-app-bandBg border-app-bandBorder text-blue-900';
+                        const ringCls = match ? 'ring-2 ring-pink-500' : '';
+                        const icons = `${bk.isPrivate ? '🔒' : ''}${band?.usesKeyboard ? '🎹' : ''}${band?.usesSynth ? '🎛️' : ''}`;
+                        return `<td class="p-1 border-r border-slate-200 last:border-r-0 align-middle">
+                            <button type="button" data-bk-id="${escapeHtml(bk.id)}" class="bk-cell w-full h-11 rounded-lg border px-1.5 text-[11px] font-bold truncate ${colorCls} ${ringCls}">
+                                ${icons ? `<span class="mr-0.5">${icons}</span>` : ''}${escapeHtml(label)}
+                            </button>
+                        </td>`;
+                    }
+
+                    freeCount++;
+                    return `<td class="p-1 border-r border-slate-200 last:border-r-0 align-middle">
+                        <button type="button" data-day="${day}" data-studio="${escapeHtml(st.id)}" data-hour="${hour}" class="empty-cell w-full h-11 rounded-lg hover:bg-blue-50 text-[10px] font-bold text-slate-300 hover:text-blue-600 transition-colors">
+                            ＋
+                        </button>
+                    </td>`;
+                }).join('');
+
+                rows.push(`<tr>
+                    <td class="px-2 py-2 text-center text-[11px] font-extrabold text-slate-600 bg-slate-50 border-r border-slate-200 whitespace-nowrap">${hour}:00</td>
+                    ${cells}
+                </tr>`);
+            }
+
+            body.innerHTML = rows.join('');
             document.getElementById('timetable-summary').textContent = `予約済み ${bookedCount} / 空き ${freeCount}`;
 
-            // 管理者のみ：ホール（別室）予定パネル
+            // ホール（別室）パネル（管理者のみ）
             const hallPanel = document.getElementById('hall-bookings-panel');
-            const hallList = document.getElementById('hall-bookings-list');
-            if (state.mode === 'admin') {
-                const hallBookings = state.bookings
-                    .filter(b => Number(b.day) === state.currentDay && (b.studioId === 'hall' || b.isPrivate))
-                    .sort((a, b) => Number(a.hour) - Number(b.hour));
+            if (isAdmin) {
                 hallPanel.classList.remove('hidden');
-                if (hallBookings.length === 0) {
-                    hallList.innerHTML = '<span class="text-[11px] text-slate-500">この日のホール（別室）予定はありません。</span>';
-                } else {
-                    hallList.innerHTML = '';
-                    hallBookings.forEach(bk => {
-                        const chip = document.createElement('button');
-                        chip.type = 'button';
-                        chip.className = 'px-2.5 py-1.5 rounded-xl bg-white border border-slate-300 text-[11px] font-bold text-slate-800 hover:bg-slate-50 flex items-center gap-1.5';
-                        chip.innerHTML = `<span class="text-slate-500">${bk.hour}:00〜${bk.hour + 1}:00</span><span>🔒 ${escapeHtml(bk.type === 'solo' ? bk.soloName : bk.bandName)}</span>`;
-                        chip.addEventListener('click', () => openDetailModal(bk.id));
-                        hallList.appendChild(chip);
-                    });
-                }
+                const halls = state.bookings.filter(b => b.isPrivate && Number(b.day) === day);
+                const hallList = document.getElementById('hall-bookings-list');
+                hallList.innerHTML = halls.length > 0
+                    ? halls.map(b => `<button type="button" data-bk-id="${escapeHtml(b.id)}" class="bk-cell px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800">${b.hour}:00 🔒 ${escapeHtml(b.bandName || b.soloName)}</button>`).join('')
+                    : `<span class="text-[11px] text-slate-500">本日の別室練習の予定はありません。</span>`;
             } else {
                 hallPanel.classList.add('hidden');
             }
+
+            // セルクリックイベント
+            document.querySelectorAll('.empty-cell').forEach(btn => {
+                btn.addEventListener('click', () => openBookingModal(Number(btn.dataset.day), btn.dataset.studio, Number(btn.dataset.hour)));
+            });
+            document.querySelectorAll('.bk-cell').forEach(btn => {
+                btn.addEventListener('click', () => openDetailModal(btn.dataset.bkId));
+            });
+        }
+
+        function openBookingModal(day, studioId, hour) {
+            state.activeSlot = { day, studioId, hour };
+            const st = state.studios.find(s => s.id === studioId);
+            document.getElementById('booking-slot-label').textContent = `${day}日目 ${hour}:00〜${hour + 1}:00 / ${st ? st.name : studioId}`;
+            const sel = document.getElementById('booking-band-select');
+            sel.innerHTML = state.bands.length > 0
+                ? state.bands.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')
+                : `<option value="">バンドが未登録です</option>`;
+            document.getElementById('booking-solo-name').value = '';
+            updateBookingModalFields();
+            document.getElementById('booking-modal').classList.remove('hidden');
+        }
+
+        function openDetailModal(id) {
+            const bk = state.bookings.find(b => b.id === id);
+            if (!bk) return;
+            state.activeDetailId = id;
+            const st = bk.studioId === 'hall' ? { name: 'ホール（別室）' } : state.studios.find(s => s.id === bk.studioId);
+            document.getElementById('detail-content').innerHTML = `
+                <div><strong>日時：</strong>${bk.day}日目 ${bk.hour}:00〜${Number(bk.hour) + 1}:00</div>
+                <div><strong>場所：</strong>${escapeHtml(st ? st.name : bk.studioId)}</div>
+                <div><strong>種別：</strong>${bk.type === 'solo' ? '個人練' : 'バンド練'}</div>
+                <div><strong>内容：</strong>${escapeHtml(bk.type === 'solo' ? bk.soloName : bk.bandName)}</div>
+                ${bk.type === 'band' && bk.members?.length ? `<div><strong>メンバー：</strong>${escapeHtml(bk.members.join(', '))}</div>` : ''}
+            `;
+            const delBtn = document.getElementById('detail-delete-btn');
+            if (state.mode === 'admin') {
+                delBtn.classList.remove('hidden');
+            } else {
+                delBtn.classList.add('hidden');
+            }
+            document.getElementById('detail-modal').classList.remove('hidden');
         }
 
         function renderPersonalView() {
-            const select = document.getElementById('personal-select');
-            const members = getAllMembers();
-            const currentVal = state.selectedPersonalName || select.value;
-
-            select.innerHTML = '<option value="">-- 名前を選んでください --</option>' +
-                members.map(m => `<option value="${escapeHtml(m.name)}" ${m.name === currentVal ? 'selected' : ''}>${escapeHtml(m.name)}</option>`).join('');
+            const sel = document.getElementById('personal-select');
+            const names = getAllMemberNames();
+            sel.innerHTML = `<option value="">-- 名前を選んでください --</option>` +
+                names.map(n => `<option value="${escapeHtml(n)}" ${n === state.selectedPersonalName ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
 
             const grid = document.getElementById('personal-schedule-grid');
-            if (!currentVal) {
+            if (!state.selectedPersonalName) {
                 grid.innerHTML = `<div class="md:col-span-3 text-center text-xs font-bold text-slate-400 py-8 bg-white rounded-2xl border border-dashed border-slate-300">上で名前を選択すると、1日目〜3日目の練習予定（別室ホール含む）が表示されます。</div>`;
                 return;
             }
 
-            grid.innerHTML = '';
-            [1, 2, 3].forEach(day => {
-                const dayBookings = state.bookings.filter(bk => {
-                    if (Number(bk.day) !== day) return false;
-                    if (bk.type === 'solo') return bk.soloName === currentVal;
-                    return (bk.members || []).includes(currentVal);
-                }).sort((a, b) => Number(a.hour) - Number(b.hour));
+            const target = state.selectedPersonalName;
+            grid.innerHTML = [1, 2, 3].map(day => {
+                const items = state.bookings
+                    .filter(b => Number(b.day) === day && (
+                        (b.type === 'solo' && b.soloName === target) ||
+                        (b.type === 'band' && (b.members || []).includes(target))
+                    ))
+                    .sort((a, b) => Number(a.hour) - Number(b.hour));
 
-                const card = document.createElement('div');
-                card.className = 'bg-white rounded-2xl border border-slate-200 p-3.5 shadow-sm space-y-2.5';
-                card.innerHTML = `<div class="text-xs font-extrabold text-slate-900 border-b border-slate-100 pb-2">${day}日目 <span class="text-slate-400 font-bold">(${dayBookings.length}枠)</span></div>`;
+                const listHtml = items.length > 0
+                    ? items.map(b => {
+                        const st = b.studioId === 'hall' ? { name: 'ホール（別室）' } : state.studios.find(s => s.id === b.studioId);
+                        return `<div class="p-2.5 rounded-xl border ${b.type === 'solo' ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'} text-xs space-y-0.5">
+                            <div class="font-extrabold text-slate-900">${b.hour}:00〜${Number(b.hour) + 1}:00 / ${escapeHtml(st ? st.name : b.studioId)}</div>
+                            <div class="font-bold text-slate-700">${b.isPrivate ? '🔒 ' : ''}${escapeHtml(b.type === 'solo' ? '個人練' : b.bandName)}</div>
+                        </div>`;
+                    }).join('')
+                    : `<div class="text-[11px] text-slate-400 font-bold py-4 text-center">予定なし</div>`;
 
-                const list = document.createElement('div');
-                list.className = 'space-y-2';
-                if (dayBookings.length === 0) {
-                    list.innerHTML = '<div class="text-[11px] text-slate-400 py-2">予定はありません</div>';
-                } else {
-                    dayBookings.forEach(bk => {
-                        const item = document.createElement('button');
-                        item.type = 'button';
-                        item.className = `w-full text-left p-2.5 rounded-xl border transition-all hover:shadow-sm ${bk.type === 'solo' ? 'bg-app-soloBg border-app-soloBorder' : 'bg-slate-50 border-slate-200'}`;
-                        item.innerHTML = `
-                            <div class="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                                <span>${bk.hour}:00〜${bk.hour + 1}:00</span>
-                                <span>${escapeHtml(getStudioDisplayName(bk.studioId))}</span>
-                            </div>
-                            <div class="text-xs font-extrabold text-slate-900 mt-1">${escapeHtml(bk.type === 'solo' ? bk.soloName : bk.bandName)} ${bk.isPrivate ? '🔒' : ''}</div>
-                        `;
-                        item.addEventListener('click', () => openDetailModal(bk.id));
-                        list.appendChild(item);
-                    });
-                }
-                card.appendChild(list);
-                grid.appendChild(card);
-            });
+                return `<div class="bg-white rounded-2xl border border-slate-200 p-3 shadow-sm space-y-2">
+                    <h3 class="text-xs font-extrabold text-slate-800 border-b border-slate-100 pb-1.5">${day}日目</h3>
+                    <div class="space-y-1.5">${listHtml}</div>
+                </div>`;
+            }).join('');
         }
 
         function renderBandsAdmin() {
             document.getElementById('band-count-badge').textContent = `${state.bands.length}件`;
             const list = document.getElementById('bands-list');
             if (state.bands.length === 0) {
-                list.innerHTML = '<div class="text-xs text-slate-400 py-4 text-center">まだバンドが登録されていません</div>';
+                list.innerHTML = `<div class="text-xs text-slate-400 text-center py-6">まだバンドが登録されていません。</div>`;
                 return;
             }
-            list.innerHTML = '';
-            state.bands.forEach(band => {
-                const el = document.createElement('div');
-                el.className = 'p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-2';
-                el.innerHTML = `
-                    <div class="min-w-0">
-                        <div class="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 flex-wrap">
-                            <span>${escapeHtml(band.name)}</span>
-                            ${band.usesKeyboard ? '<span title="キーボード使用">🎹</span>' : ''}
-                            ${band.usesSynth ? '<span title="シンセ使用">🎛️</span>' : ''}
-                            ${band.isPrivate ? '<span class="text-[10px] bg-slate-200 text-slate-700 px-1.5 py-0.5 rounded font-bold">🔒ホール別室</span>' : ''}
+            list.innerHTML = state.bands.map(b => `
+                <div class="p-3 rounded-xl border border-slate-200 bg-slate-50 flex items-start justify-between gap-2">
+                    <div class="space-y-0.5 min-w-0">
+                        <div class="text-xs font-extrabold text-slate-900 flex items-center gap-1 flex-wrap">
+                            ${escapeHtml(b.name)}
+                            ${b.usesKeyboard ? '<span class="text-[10px]">🎹</span>' : ''}
+                            ${b.usesSynth ? '<span class="text-[10px]">🎛️</span>' : ''}
+                            ${b.isPrivate ? '<span class="text-[10px] bg-slate-200 px-1.5 rounded">🔒別室</span>' : ''}
                         </div>
-                        <div class="text-[11px] text-slate-600 mt-1 break-all">${escapeHtml((band.members || []).join(', '))}</div>
+                        <div class="text-[11px] text-slate-600 break-words">${escapeHtml((b.members || []).join(', '))}</div>
                     </div>
                     <div class="flex gap-1 shrink-0">
-                        <button type="button" class="edit-band-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[11px] font-bold text-slate-700 hover:bg-slate-100">編集</button>
-                        <button type="button" class="del-band-btn px-2 py-1 rounded-lg bg-red-50 border border-red-200 text-[11px] font-bold text-red-600 hover:bg-red-100">削除</button>
+                        <button type="button" data-edit="${escapeHtml(b.id)}" class="band-edit-btn px-2 py-1 rounded-lg bg-white border border-slate-300 text-[10px] font-bold">編集</button>
+                        <button type="button" data-del="${escapeHtml(b.id)}" class="band-del-btn px-2 py-1 rounded-lg bg-red-50 border border-red-200 text-red-700 text-[10px] font-bold">削除</button>
                     </div>
-                `;
-                el.querySelector('.edit-band-btn').addEventListener('click', () => {
-                    document.getElementById('band-edit-id').value = band.id;
-                    document.getElementById('band-name-input').value = band.name || '';
-                    document.getElementById('band-members-input').value = (band.members || []).join(', ');
-                    document.getElementById('band-keyboard-check').checked = !!band.usesKeyboard;
-                    document.getElementById('band-synth-check').checked = !!band.usesSynth;
-                    document.getElementById('band-private-check').checked = !!band.isPrivate;
-                    document.getElementById('band-submit-btn').textContent = '変更を保存';
+                </div>
+            `).join('');
+
+            document.querySelectorAll('.band-edit-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const b = state.bands.find(x => x.id === btn.dataset.edit);
+                    if (!b) return;
+                    document.getElementById('band-edit-id').value = b.id;
+                    document.getElementById('band-name-input').value = b.name;
+                    document.getElementById('band-members-input').value = (b.members || []).join(', ');
+                    document.getElementById('band-keyboard-check').checked = !!b.usesKeyboard;
+                    document.getElementById('band-synth-check').checked = !!b.usesSynth;
+                    document.getElementById('band-private-check').checked = !!b.isPrivate;
+                    document.getElementById('band-submit-btn').textContent = '更新する';
                     document.getElementById('band-cancel-edit-btn').classList.remove('hidden');
                 });
-                el.querySelector('.del-band-btn').addEventListener('click', () => {
-                    openConfirm(`「${band.name}」を削除しますか？`, 'バンド登録から削除されます。', async () => {
-                        if (await safeDeleteDoc('bands', band.id)) showToast('バンドを削除しました');
+            });
+            document.querySelectorAll('.band-del-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    openConfirm('バンドを削除しますか？', 'この操作は元に戻せません。', async () => {
+                        if (await safeDeleteDoc('bands', btn.dataset.del)) showToast('削除しました');
                     });
                 });
-                list.appendChild(el);
             });
         }
 
         function renderMembersAdmin() {
-            const members = getAllMembers();
-            const opts = members.map(m => `<option value="${escapeHtml(m.name)}">${escapeHtml(m.name)}</option>`).join('');
-            document.getElementById('merge-from-select').innerHTML = '<option value="">統合される名前（旧）</option>' + opts;
-            document.getElementById('merge-to-select').innerHTML = '<option value="">代表の名前（新）</option>' + opts;
-
-            const list = document.getElementById('members-list');
-            if (members.length === 0) {
-                list.innerHTML = '<div class="text-xs text-slate-400">メンバーがいません</div>';
-                return;
-            }
-            list.innerHTML = members.map(m => `
-                <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50">
-                    <div class="text-xs font-extrabold text-slate-900">${escapeHtml(m.name)}</div>
-                    <div class="text-[10px] text-slate-500 mt-0.5 truncate">${m.bands.length ? escapeHtml(m.bands.join(' / ')) : '個人練のみ'}</div>
-                </div>
-            `).join('');
+            const names = getAllMemberNames();
+            const opts = names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+            document.getElementById('merge-from-select').innerHTML = `<option value="">統合される名前（旧）</option>` + opts;
+            document.getElementById('merge-to-select').innerHTML = `<option value="">代表の名前（新）</option>` + opts;
+            document.getElementById('members-list').innerHTML = names.length > 0
+                ? names.map(n => {
+                    const bCount = state.bands.filter(b => (b.members || []).includes(n)).length;
+                    return `<div class="px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between text-xs font-bold">
+                        <span>${escapeHtml(n)}</span>
+                        <span class="text-[10px] text-slate-500">${bCount}バンド</span>
+                    </div>`;
+                }).join('')
+                : `<div class="text-xs text-slate-400">メンバーがいません。</div>`;
         }
 
         function renderStudiosAdmin() {
             const grid = document.getElementById('studios-admin-grid');
-            grid.innerHTML = '';
-            state.studios.forEach(st => {
-                const card = document.createElement('div');
-                card.className = 'bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5';
-                card.innerHTML = `
-                    <div class="flex items-center justify-between gap-2">
-                        <input type="text" value="${escapeHtml(st.name)}" class="st-name flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs font-bold">
+            grid.innerHTML = sortStudios(state.studios).map(st => `
+                <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+                    <input type="text" data-sid="${escapeHtml(st.id)}" class="st-name w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-extrabold" value="${escapeHtml(st.name)}">
+                    <div class="flex gap-3 text-xs font-bold">
+                        <label class="flex items-center gap-1"><input type="checkbox" data-sid="${escapeHtml(st.id)}" class="st-kb" ${st.hasKeyboard ? 'checked' : ''}> 🎹 キーボード</label>
+                        <label class="flex items-center gap-1"><input type="checkbox" data-sid="${escapeHtml(st.id)}" class="st-sy" ${st.hasSynth ? 'checked' : ''}> 🎛️ シンセ</label>
                     </div>
-                    <div class="flex gap-3">
-                        <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input type="checkbox" class="st-kb rounded text-blue-600" ${st.hasKeyboard ? 'checked' : ''}> 🎹 キーボード
-                        </label>
-                        <label class="flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
-                            <input type="checkbox" class="st-syn rounded text-blue-600" ${st.hasSynth ? 'checked' : ''}> 🎛️ シンセ
-                        </label>
-                    </div>
-                    <input type="text" value="${escapeHtml(st.memo || '')}" placeholder="メモ（例：本館、別館）" class="st-memo w-full px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs">
-                    <button type="button" class="st-save w-full py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold">保存する</button>
-                `;
-                card.querySelector('.st-save').addEventListener('click', async () => {
-                    const updated = {
-                        name: card.querySelector('.st-name').value.trim() || st.id,
-                        hasKeyboard: card.querySelector('.st-kb').checked,
-                        hasSynth: card.querySelector('.st-syn').checked,
-                        memo: card.querySelector('.st-memo').value.trim()
+                    <input type="text" data-sid="${escapeHtml(st.id)}" class="st-note w-full px-3 py-1.5 rounded-lg border border-slate-200 text-[11px]" placeholder="メモ" value="${escapeHtml(st.note || '')}">
+                    <button type="button" data-sid="${escapeHtml(st.id)}" class="st-save w-full py-1.5 rounded-lg bg-slate-800 text-white text-xs font-bold">保存</button>
+                </div>
+            `).join('');
+
+            document.querySelectorAll('.st-save').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    const id = btn.dataset.sid;
+                    const data = {
+                        name: document.querySelector(`.st-name[data-sid="${id}"]`).value.trim(),
+                        hasKeyboard: document.querySelector(`.st-kb[data-sid="${id}"]`).checked,
+                        hasSynth: document.querySelector(`.st-sy[data-sid="${id}"]`).checked,
+                        note: document.querySelector(`.st-note[data-sid="${id}"]`).value.trim(),
                     };
-                    if (await safeSetDoc('studios', st.id, updated)) showToast(`${updated.name} を保存しました`);
+                    if (await safeSetDoc('studios', id, data)) showToast('スタジオ設定を保存しました');
                 });
-                grid.appendChild(card);
             });
         }
 
         function renderBlocksAdmin() {
-            const studioSel = document.getElementById('block-studio');
-            studioSel.innerHTML = '<option value="all">全スタジオ</option>' +
-                state.studios.map(st => `<option value="${escapeHtml(st.id)}">${escapeHtml(st.name)}</option>`).join('');
+            const stSel = document.getElementById('block-studio');
+            stSel.innerHTML = `<option value="all">全スタジオ</option>` +
+                sortStudios(state.studios).map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
 
-            const startSel = document.getElementById('block-start');
-            const endSel = document.getElementById('block-end');
-            if (!startSel.options.length) {
-                for (let h = 0; h <= 23; h++) startSel.innerHTML += `<option value="${h}">${h}:00</option>`;
-                for (let h = 1; h <= 24; h++) endSel.innerHTML += `<option value="${h}">${h}:00</option>`;
-                startSel.value = '18';
-                endSel.value = '20';
-            }
+            const sSel = document.getElementById('block-start');
+            const eSel = document.getElementById('block-end');
+            sSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${i}">${i}:00</option>`).join('');
+            eSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${i + 1}">${i + 1}:00</option>`).join('');
 
             const list = document.getElementById('blocks-list');
-            if (state.blocks.length === 0) {
-                list.innerHTML = '<div class="text-xs text-slate-400">利用不可時間は登録されていません</div>';
-                return;
-            }
-            list.innerHTML = '';
-            state.blocks.forEach(bl => {
-                const row = document.createElement('div');
-                row.className = 'p-2.5 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-2';
-                const target = bl.studioId === 'all' ? '全スタジオ' : getStudioDisplayName(bl.studioId);
-                row.innerHTML = `
-                    <div class="text-xs font-bold text-slate-800">
-                        ${bl.day}日目 ${bl.startHour}:00〜${bl.endHour}:00 <span class="text-slate-500">(${escapeHtml(target)})</span> — ${escapeHtml(bl.reason)}
-                    </div>
-                    <button type="button" class="px-2.5 py-1 rounded-lg bg-red-50 text-red-600 border border-red-200 text-[11px] font-bold">解除</button>
-                `;
-                row.querySelector('button').addEventListener('click', async () => {
-                    if (await safeDeleteDoc('blocks', bl.id)) showToast('利用不可時間を解除しました');
+            list.innerHTML = state.blocks.length > 0
+                ? state.blocks.map(b => {
+                    const stName = b.studioId === 'all' ? '全スタジオ' : (state.studios.find(s => s.id === b.studioId)?.name || b.studioId);
+                    return `<div class="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                        <span class="font-bold">${b.day}日目 ${b.startHour}:00〜${b.endHour}:00 / ${escapeHtml(stName)}（${escapeHtml(b.reason)}）</span>
+                        <button type="button" data-blk="${escapeHtml(b.id)}" class="blk-del text-red-600 font-bold text-[11px]">解除</button>
+                    </div>`;
+                }).join('')
+                : `<div class="text-xs text-slate-400">利用不可時間は登録されていません。</div>`;
+
+            document.querySelectorAll('.blk-del').forEach(btn => {
+                btn.addEventListener('click', async () => {
+                    if (await safeDeleteDoc('blocks', btn.dataset.blk)) showToast('解除しました');
                 });
-                list.appendChild(row);
             });
         }
 
         function renderAutoAdmin() {
-            const startSel = document.getElementById('auto-start-hour');
-            const endSel = document.getElementById('auto-end-hour');
-            if (!startSel.options.length) {
-                for (let h = 0; h <= 22; h++) startSel.innerHTML += `<option value="${h}">${h}:00</option>`;
-                for (let h = 2; h <= 24; h++) endSel.innerHTML += `<option value="${h}">${h}:00</option>`;
-                startSel.value = '9';
-                endSel.value = '22';
+            const sSel = document.getElementById('auto-start-hour');
+            const eSel = document.getElementById('auto-end-hour');
+            if (sSel.options.length === 0) {
+                sSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${i}" ${i === 9 ? 'selected' : ''}>${i}:00</option>`).join('');
+                eSel.innerHTML = Array.from({ length: 24 }, (_, i) => `<option value="${i + 1}" ${i + 1 === 22 ? 'selected' : ''}>${i + 1}:00</option>`).join('');
             }
-            const container = document.getElementById('auto-midnight-bands');
-            if (state.bands.length === 0) {
-                container.innerHTML = '<span class="text-[11px] text-slate-400">バンドが登録されていません</span>';
-            } else {
-                container.innerHTML = state.bands.map(b => `
-                    <label class="px-2.5 py-1.5 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold text-slate-700 flex items-center gap-1.5 cursor-pointer">
-                        <input type="checkbox" class="auto-midnight-cb rounded text-blue-600" value="${escapeHtml(b.id)}"> ${escapeHtml(b.name)}
-                    </label>
-                `).join('');
-            }
+            const mid = document.getElementById('auto-midnight-bands');
+            mid.innerHTML = state.bands.length > 0
+                ? state.bands.map(b => `<label class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-xs font-bold cursor-pointer">
+                    <input type="checkbox" class="auto-midnight-cb rounded" value="${escapeHtml(b.id)}"> ${escapeHtml(b.name)}
+                </label>`).join('')
+                : `<span class="text-[11px] text-slate-400">バンドを登録するとここに表示されます。</span>`;
         }
 
-        // ==========================================
-        // モーダル制御
-        // ==========================================
-        function openBookingModal(day, studioId, hour) {
-            state.activeSlot = { day, studioId, hour };
-            document.getElementById('booking-slot-label').textContent = `${day}日目 ${hour}:00〜${hour + 1}:00 ／ ${getStudioDisplayName(studioId)}`;
-
-            const bandSel = document.getElementById('booking-band-select');
-            bandSel.innerHTML = state.bands.length
-                ? state.bands.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('')
-                : '<option value="">（登録済みバンドがありません）</option>';
-
-            document.getElementById('booking-solo-name').value = '';
-            document.getElementById('booking-conflict-warning').classList.add('hidden');
-            updateBookingModalFields();
-            document.getElementById('booking-modal').classList.remove('hidden');
-        }
-
+        // 予約モーダルの入力欄切替（バンド練 / 個人練）
         function updateBookingModalFields() {
-            const type = document.querySelector('input[name="booking-type"]:checked').value;
-            document.getElementById('booking-band-fields').classList.toggle('hidden', type !== 'band');
-            document.getElementById('booking-solo-fields').classList.toggle('hidden', type !== 'solo');
-            checkBookingConflictPreview();
-        }
-
-        function checkBookingConflictPreview() {
-            if (!state.activeSlot) return;
-            const type = document.querySelector('input[name="booking-type"]:checked').value;
-            const warn = document.getElementById('booking-conflict-warning');
-            const info = document.getElementById('booking-band-info');
-            let members = [];
-
+            const selected = document.querySelector('input[name="booking-type"]:checked');
+            const type = selected ? selected.value : 'band';
+            const bandFields = document.getElementById('booking-band-fields');
+            const soloFields = document.getElementById('booking-solo-fields');
             if (type === 'band') {
-                const band = state.bands.find(b => b.id === document.getElementById('booking-band-select').value);
-                if (band) {
-                    members = band.members || [];
-                    info.textContent = `メンバー：${members.join(', ')}`;
-                } else {
-                    info.textContent = '';
-                }
+                bandFields.classList.remove('hidden');
+                soloFields.classList.add('hidden');
             } else {
-                const name = document.getElementById('booking-solo-name').value.trim();
-                if (name) members = [name];
+                bandFields.classList.add('hidden');
+                soloFields.classList.remove('hidden');
             }
-
-            const conflicts = getMemberConflicts(state.activeSlot.day, state.activeSlot.hour, members, state.activeSlot.studioId);
-            if (conflicts.length > 0) {
-                warn.textContent = `⚠ 同時間帯に重複するメンバーがいます：${conflicts.join(', ')}`;
-                warn.classList.remove('hidden');
-            } else {
-                warn.classList.add('hidden');
+            if (typeof checkBookingConflictPreview === 'function') {
+                checkBookingConflictPreview();
             }
         }
 
-        function openDetailModal(bookingId) {
-            const bk = state.bookings.find(b => b.id === bookingId);
-            if (!bk) return;
-            state.activeDetailId = bookingId;
-            document.getElementById('detail-content').innerHTML = `
-                <div><span class="font-bold text-slate-500">日時：</span>${bk.day}日目 ${bk.hour}:00〜${bk.hour + 1}:00</div>
-                <div><span class="font-bold text-slate-500">場所：</span>${escapeHtml(getStudioDisplayName(bk.studioId))}</div>
-                <div><span class="font-bold text-slate-500">種別：</span>${bk.type === 'solo' ? '個人練' : 'バンド練'} ${bk.isPrivate ? '🔒別室(全体非表示)' : ''}</div>
-                <div><span class="font-bold text-slate-500">${bk.type === 'solo' ? '名前' : 'バンド'}：</span>${escapeHtml(bk.type === 'solo' ? bk.soloName : bk.bandName)}</div>
-                ${bk.type === 'band' ? `<div><span class="font-bold text-slate-500">メンバー：</span>${escapeHtml((bk.members || []).join(', '))}</div>` : ''}
-            `;
-            document.getElementById('detail-delete-btn').classList.toggle('hidden', state.mode !== 'admin');
-            document.getElementById('detail-modal').classList.remove('hidden');
-        }
+        // 予約モーダルでのメンバー重複チェックプレビュー
+        function checkBookingConflictPreview() {
+            const warningEl = document.getElementById('booking-conflict-warning');
+            if (!warningEl || !state || !state.activeSlot) return;
 
-        // ==========================================
-        // テキストからバンド情報抽出
-        // ==========================================
-        function parseBandText(raw) {
-            const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-            let bandName = '';
-            const members = [];
+            const { day, studioId, hour } = state.activeSlot;
+            const selected = document.querySelector('input[name="booking-type"]:checked');
+            const type = selected ? selected.value : 'band';
 
-            lines.forEach(line => {
-                const nameMatch = line.match(/^バンド名\s*[:：]\s*(.+)$/);
-                if (nameMatch) {
-                    bandName = nameMatch[1].trim();
-                    return;
+            let targetMembers = [];
+            if (type === 'band') {
+                const bandId = document.getElementById('booking-band-select')?.value;
+                const band = (state.bands || []).find(b => b.id === bandId);
+                targetMembers = band ? (band.members || []) : [];
+                const infoEl = document.getElementById('booking-band-info');
+                if (infoEl) {
+                    infoEl.textContent = band ? `メンバー: ${(band.members || []).join(', ')}` : '';
                 }
-                if (/^\d+\s*年/.test(line)) {
-                    let cleaned = line
-                        .replace(/^\d+\s*年[\s　]*/, '')
-                        .replace(/[A-Za-z./]+[\s　]+/, '')
-                        .replace(/[(（].*?[)）]/g, '')
-                        .trim();
-                    if (cleaned) members.push(cleaned);
-                }
+            } else {
+                const soloName = document.getElementById('booking-solo-name')?.value.trim();
+                if (soloName) targetMembers = [soloName];
+            }
+
+            if (targetMembers.length === 0) {
+                warningEl.classList.add('hidden');
+                warningEl.textContent = '';
+                return;
+            }
+
+            const memberSet = new Set(targetMembers.map(m => m.trim()));
+            const conflicts = (state.bookings || []).filter(b => {
+                if (Number(b.day) !== Number(day) || Number(b.hour) !== Number(hour)) return false;
+                if (b.studioId === studioId) return false;
+                const bm = b.type === 'solo' ? [b.soloName] : (b.members || []);
+                return bm.some(m => memberSet.has((m || '').trim()));
             });
-            return { bandName, members };
+
+            if (conflicts.length > 0) {
+                const names = conflicts.map(c => c.type === 'solo' ? c.soloName : c.bandName).join('・');
+                warningEl.textContent = `⚠ 同時間帯の別スタジオとメンバーが重複しています（${names}）`;
+                warningEl.classList.remove('hidden');
+            } else {
+                warningEl.classList.add('hidden');
+                warningEl.textContent = '';
+            }
         }
 
         // ==========================================
-        // 自動割り振り（2時間交代・絶対機材条件・ホール別室）
+        // 自動割り振り（2時間交代・絶対機材条件・ホール別室・最適化版）
         // ==========================================
         async function runAutoAssign() {
             const startHour = Number(document.getElementById('auto-start-hour').value);
@@ -1224,6 +1161,33 @@
                 });
             };
 
+            // メンバーごとの所属バンド数（掛け持ち数）を事前計算
+            const memberBandCount = new Map();
+            state.bands.forEach(b => {
+                (b.members || []).forEach(m => {
+                    const name = m.trim();
+                    if (!name) return;
+                    memberBandCount.set(name, (memberBandCount.get(name) || 0) + 1);
+                });
+            });
+
+            // 制約が厳しいバンドから先に割り振るための優先度スコア計算
+            const calcBandPriority = (band) => {
+                let score = 0;
+                if (band.isPrivate) score += 1000; // ホール（別室）は最優先
+                if (band.usesKeyboard && band.usesSynth) score += 800;
+                else if (band.usesKeyboard) score += 700; // キーボード使用バンドを最優先
+                else if (band.usesSynth) score += 600;
+                if (midnightIds.has(band.id)) score += 200;
+                // メンバーの掛け持ちが多いほど重複しやすいので優先
+                const overlapScore = (band.members || []).reduce((sum, m) => sum + Math.max(0, (memberBandCount.get(m.trim()) || 1) - 1), 0);
+                score += overlapScore * 20;
+                score += (band.members || []).length * 5;
+                return score;
+            };
+
+            const sortedBands = [...state.bands].sort((a, b) => calcBandPriority(b) - calcBandPriority(a));
+
             const warnings = [];
             let assignedCount = 0;
 
@@ -1237,26 +1201,40 @@
 
                 const midnightStarts = day === 2 ? [0, 2, 4] : [];
 
-                for (const band of state.bands) {
+                for (const band of sortedBands) {
                     const isHallBand = !!band.isPrivate;
                     if (isHallBand && day !== 2) continue;
 
                     const eligibleStudios = isHallBand
-                        ? [{ id: 'hall', name: 'ホール（別室）' }]
-                        : state.studios.filter(st => {
-                            if (band.usesKeyboard && !st.hasKeyboard) return false;
-                            if (band.usesSynth && !st.hasSynth) return false;
-                            return true;
-                        });
+                        ? [{ id: 'hall', name: 'ホール（別室）', hasKeyboard: false, hasSynth: false }]
+                        : state.studios
+                            .filter(st => {
+                                if (band.usesKeyboard && !st.hasKeyboard) return false;
+                                if (band.usesSynth && !st.hasSynth) return false;
+                                return true;
+                            })
+                            // 機材が不要なバンドは、機材が少ない部屋を優先（温存戦略）
+                            .sort((a, b) => {
+                                const wasteScore = (st) =>
+                                    (!band.usesKeyboard && st.hasKeyboard ? 1 : 0) +
+                                    (!band.usesSynth && st.hasSynth ? 1 : 0);
+                                return wasteScore(a) - wasteScore(b);
+                            });
 
                     if (eligibleStudios.length === 0) {
                         warnings.push(`${day}日目「${band.name}」：機材条件に合う部屋がありません`);
                         continue;
                     }
 
+                    // 同じ時間帯に予約が集中しないよう、利用数が少ない時間帯を優先
+                    const sortByLoad = (hours) => [...hours].sort((h1, h2) => {
+                        const load = (h) => workingBookings.filter(b => Number(b.day) === day && Number(b.hour) === h).length;
+                        return load(h1) - load(h2) || h1 - h2;
+                    });
+
                     const candidateHours = midnightIds.has(band.id)
-                        ? [...midnightStarts, ...normalStarts]
-                        : [...normalStarts];
+                        ? [...sortByLoad(midnightStarts), ...sortByLoad(normalStarts)]
+                        : sortByLoad(normalStarts);
 
                     let placed = false;
                     for (const hour of candidateHours) {
@@ -1289,7 +1267,10 @@
                     }
 
                     if (!placed) {
-                        warnings.push(`${day}日目「${band.name}」：条件に合う空き2時間枠が見つかりませんでした`);
+                        const reason = (band.usesKeyboard || band.usesSynth)
+                            ? '機材あり部屋が満杯（またはメンバー重複）'
+                            : '空き2時間枠が不足（またはメンバー重複）';
+                        warnings.push(`${day}日目「${band.name}」：${reason}`);
                     }
                 }
             }
