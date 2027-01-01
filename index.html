@@ -57,10 +57,13 @@
             <!-- モード切替タブ -->
             <div class="flex items-center bg-slate-100 p-1 rounded-xl shrink-0">
                 <button type="button" id="mode-user-btn" class="px-3 py-1.5 text-xs font-bold rounded-lg transition-all bg-white text-app-navy shadow-sm">
-                    利用者画面
+                    予約表
+                </button>
+                <button type="button" id="mode-personal-btn" class="px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-slate-500 hover:text-app-navy">
+                    <i class="fa-solid fa-user text-[10px] mr-1"></i>個人ページ
                 </button>
                 <button type="button" id="mode-admin-btn" class="px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-slate-500 hover:text-app-navy">
-                    <i class="fa-solid fa-lock text-[10px] mr-1"></i>管理者画面
+                    <i class="fa-solid fa-lock text-[10px] mr-1"></i>管理者
                 </button>
             </div>
         </div>
@@ -73,6 +76,9 @@
                 </button>
                 <button type="button" data-subtab="bands" class="admin-subtab whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-indigo-700/70 hover:bg-white/70">
                     <i class="fa-solid fa-users mr-1"></i>バンド・メンバー管理
+                </button>
+                <button type="button" data-subtab="members" class="admin-subtab whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-indigo-700/70 hover:bg-white/70">
+                    <i class="fa-solid fa-user-check mr-1"></i>個人管理・統合
                 </button>
                 <button type="button" data-subtab="studios" class="admin-subtab whitespace-nowrap px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-indigo-700/70 hover:bg-white/70">
                     <i class="fa-solid fa-sliders mr-1"></i>スタジオ・機材管理
@@ -142,6 +148,28 @@
             </div>
         </section>
 
+        <!-- ビュー1.5：個人ページ（3日間の予定確認） -->
+        <section id="view-personal" class="hidden space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm sm:text-base font-bold text-app-navy flex items-center gap-2">
+                            <i class="fa-solid fa-calendar-check text-app-teal"></i>
+                            個人ページ（3日間の練習予定）
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-0.5">自分の名前を選ぶと、3日間のバンド練・個人練の予定がまとめて表示されます。</p>
+                    </div>
+                    <div class="w-full sm:w-64">
+                        <select id="personal-member-select" class="w-full px-3 py-2 text-sm font-bold bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none">
+                            <option value="">名前を選択してください</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div id="personal-schedule-container" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+        </section>
+
         <!-- ビュー2：バンド・メンバー管理（管理者のみ） -->
         <section id="view-bands" class="hidden space-y-4">
             <!-- テキストから自動抽出 -->
@@ -188,10 +216,19 @@
                             取消
                         </button>
                     </div>
+                    <div class="sm:col-span-12 flex flex-wrap items-center gap-4 pt-1">
+                        <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                            <input id="band-use-kb" type="checkbox" class="w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500">
+                            <span>🎹 キーボード使用</span>
+                        </label>
+                        <label class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 cursor-pointer">
+                            <input id="band-use-syn" type="checkbox" class="w-4 h-4 rounded border-slate-300 text-purple-600 focus:ring-purple-500">
+                            <span>🎛️ シンセ使用</span>
+                        </label>
+                    </div>
                 </form>
             </div>
 
-            <!-- 登録済みバンド一覧 -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
                 <div class="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                     <h3 class="text-xs sm:text-sm font-bold text-app-navy">登録済みバンド一覧</h3>
@@ -201,31 +238,64 @@
             </div>
         </section>
 
-        <!-- ビュー3：スタジオ・機材管理（管理者のみ） -->
-        <section id="view-studios" class="hidden">
+        <!-- ビュー2.5：個人（メンバー）管理・同一人物統合（管理者のみ） -->
+        <section id="view-members" class="hidden space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
-                <div class="mb-4">
-                    <h2 class="text-sm sm:text-base font-bold text-app-navy flex items-center gap-2">
-                        <i class="fa-solid fa-sliders text-app-teal"></i>
-                        スタジオ・機材設定
-                    </h2>
-                    <p class="text-xs text-slate-500 mt-1">各部屋のキーボード・シンセサイザーの有無と機材メモを編集できます。</p>
+                <h2 class="text-sm sm:text-base font-bold text-app-navy flex items-center gap-2 mb-1.5">
+                    <i class="fa-solid fa-user-check text-app-teal"></i>
+                    個人（メンバー）管理・同一人物の統合
+                </h2>
+                <p class="text-xs text-slate-500 mb-3">
+                    表記ゆれ（例：「田中太郎」と「田中 太郎」など）がある場合は、統合先（正しい名前）と統合元を選んで「同一人物として統合」を押すと、全バンド・全予約の名前が統一され重複チェックが正確に機能します。
+                </p>
+                <form id="member-merge-form" class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                    <div class="sm:col-span-4">
+                        <label for="merge-from-select" class="block text-xs font-bold text-slate-700 mb-1">統合元（置き換える名前）</label>
+                        <select id="merge-from-select" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none"></select>
+                    </div>
+                    <div class="sm:col-span-4">
+                        <label for="merge-to-select" class="block text-xs font-bold text-slate-700 mb-1">統合先（残す正しい名前）</label>
+                        <select id="merge-to-select" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none"></select>
+                    </div>
+                    <div class="sm:col-span-4">
+                        <button type="submit" class="w-full py-2.5 px-3 text-sm font-bold text-white bg-app-teal hover:bg-teal-700 rounded-xl transition-colors">
+                            同一人物として統合する
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <div class="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                    <h3 class="text-xs sm:text-sm font-bold text-app-navy">登録メンバー一覧</h3>
+                    <span id="member-count-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-teal-100 text-teal-700">0名</span>
                 </div>
-                <div id="studios-admin-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+                <div id="members-list" class="divide-y divide-slate-100"></div>
             </div>
         </section>
 
-        <!-- ビュー4：利用不可時間の管理（管理者のみ） -->
+        <!-- ビュー3：スタジオ・機材管理（管理者のみ） -->
+        <section id="view-studios" class="hidden space-y-4">
+            <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
+                <h2 class="text-sm sm:text-base font-bold text-app-navy flex items-center gap-2 mb-3">
+                    <i class="fa-solid fa-sliders text-app-teal"></i>
+                    スタジオ・機材管理（キーボード／シンセ有無）
+                </h2>
+                <div id="studios-admin-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></div>
+            </div>
+        </section>
+
+        <!-- ビュー4：利用不可時間（管理者のみ） -->
         <section id="view-blocks" class="hidden space-y-4">
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 sm:p-5">
                 <h2 class="text-sm sm:text-base font-bold text-app-navy flex items-center gap-2 mb-3">
-                    <i class="fa-solid fa-ban text-rose-600"></i>
-                    利用不可の時間帯を設定（ごはん・ライブ等）
+                    <i class="fa-solid fa-ban text-rose-500"></i>
+                    利用不可時間の設定（ごはん・ライブ等）
                 </h2>
                 <form id="block-form" class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                     <div class="sm:col-span-2">
                         <label for="block-day" class="block text-xs font-bold text-slate-700 mb-1">日程</label>
-                        <select id="block-day" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-rose-500 outline-none">
+                        <select id="block-day" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl outline-none">
                             <option value="1">1日目</option>
                             <option value="2">2日目</option>
                             <option value="3">3日目</option>
@@ -233,25 +303,25 @@
                     </div>
                     <div class="sm:col-span-2">
                         <label for="block-start" class="block text-xs font-bold text-slate-700 mb-1">開始</label>
-                        <select id="block-start" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-rose-500 outline-none"></select>
+                        <select id="block-start" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl outline-none"></select>
                     </div>
                     <div class="sm:col-span-2">
                         <label for="block-end" class="block text-xs font-bold text-slate-700 mb-1">終了</label>
-                        <select id="block-end" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-rose-500 outline-none"></select>
+                        <select id="block-end" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl outline-none"></select>
                     </div>
                     <div class="sm:col-span-2">
                         <label for="block-studio" class="block text-xs font-bold text-slate-700 mb-1">対象スタジオ</label>
-                        <select id="block-studio" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-rose-500 outline-none">
+                        <select id="block-studio" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl outline-none">
                             <option value="all">全スタジオ</option>
                         </select>
                     </div>
                     <div class="sm:col-span-2">
                         <label for="block-reason" class="block text-xs font-bold text-slate-700 mb-1">理由 <span class="text-red-500">*</span></label>
-                        <input id="block-reason" type="text" required maxlength="16" placeholder="例：ごはん、ライブ" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-rose-500 outline-none">
+                        <input id="block-reason" type="text" required placeholder="例：ごはん" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl outline-none">
                     </div>
                     <div class="sm:col-span-2">
                         <button type="submit" class="w-full py-2.5 px-3 text-sm font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-xl transition-colors">
-                            設定する
+                            追加する
                         </button>
                     </div>
                 </form>
@@ -265,7 +335,6 @@
                 <div id="blocks-list" class="divide-y divide-slate-100"></div>
             </div>
         </section>
-
     </main>
 
     <!-- 予約作成モーダル -->
@@ -281,27 +350,20 @@
                 </button>
             </div>
             <form id="booking-form" class="p-5 space-y-4">
-                <!-- バンド練 / 個人練 切替 -->
                 <div class="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl">
-                    <button type="button" id="type-band-btn" class="py-2 text-xs font-bold rounded-lg bg-white text-app-navy shadow-sm">
-                        <i class="fa-solid fa-users mr-1"></i>バンド練
-                    </button>
-                    <button type="button" id="type-solo-btn" class="py-2 text-xs font-bold rounded-lg text-slate-500">
-                        <i class="fa-solid fa-user mr-1"></i>個人練
-                    </button>
+                    <button type="button" id="type-band-btn" class="py-2 text-xs font-bold rounded-lg bg-white text-app-navy shadow-sm">バンド練</button>
+                    <button type="button" id="type-solo-btn" class="py-2 text-xs font-bold rounded-lg text-slate-500">個人練</button>
                 </div>
 
-                <!-- バンド練入力 -->
-                <div id="band-select-group">
-                    <label for="booking-band-select" class="block text-xs font-bold text-slate-700 mb-1">バンドを選択 <span class="text-red-500">*</span></label>
-                    <select id="booking-band-select" class="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none"></select>
-                    <p id="booking-band-members" class="text-[11px] text-slate-500 mt-1.5"></p>
+                <div id="band-select-group" class="space-y-2">
+                    <label for="booking-band-select" class="block text-xs font-bold text-slate-700">バンドを選択</label>
+                    <select id="booking-band-select" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none"></select>
+                    <p id="booking-band-members" class="text-[11px] text-slate-500"></p>
                 </div>
 
-                <!-- 個人練入力 -->
-                <div id="solo-input-group" class="hidden">
-                    <label for="booking-solo-input" class="block text-xs font-bold text-slate-700 mb-1">メンバー名（個人名） <span class="text-red-500">*</span></label>
-                    <input id="booking-solo-input" type="text" list="members-datalist" placeholder="例：田中太郎" class="w-full px-3 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-amber-500 outline-none">
+                <div id="solo-input-group" class="hidden space-y-2">
+                    <label for="booking-solo-input" class="block text-xs font-bold text-slate-700">お名前（個人名）</label>
+                    <input id="booking-solo-input" type="text" list="members-datalist" placeholder="例：田中太郎" class="w-full px-3 py-2 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:border-app-teal outline-none">
                     <datalist id="members-datalist"></datalist>
                 </div>
 
@@ -404,7 +466,7 @@
         const appId = typeof __app_id !== 'undefined' ? __app_id : 'keion-camp-studio';
         const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : customFirebaseConfig;
 
-        const HOURS = [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+        const HOURS = Array.from({ length: 24 }, (_, i) => i);
 
         const DEFAULT_STUDIOS = [
             { id: 'main-a', name: '本館A', area: 'main', hasKeyboard: true, hasSynth: true, memo: '' },
@@ -426,6 +488,7 @@
             currentDay: 1,
             currentArea: 'all',
             searchQuery: '',
+            selectedPersonalMember: '',
             studios: [...DEFAULT_STUDIOS],
             bands: [],
             bookings: [],
@@ -595,8 +658,14 @@
         // 全体描画
         function render() {
             const isAdmin = state.mode === 'admin';
-            document.getElementById('mode-user-btn').className = !isAdmin
+            const isPersonal = state.mode === 'personal';
+            const isUser = state.mode === 'user';
+
+            document.getElementById('mode-user-btn').className = isUser
                 ? 'px-3 py-1.5 text-xs font-bold rounded-lg transition-all bg-white text-app-navy shadow-sm'
+                : 'px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-slate-500 hover:text-app-navy';
+            document.getElementById('mode-personal-btn').className = isPersonal
+                ? 'px-3 py-1.5 text-xs font-bold rounded-lg transition-all bg-app-teal text-white shadow-sm'
                 : 'px-3 py-1.5 text-xs font-bold rounded-lg transition-all text-slate-500 hover:text-app-navy';
             document.getElementById('mode-admin-btn').className = isAdmin
                 ? 'px-3 py-1.5 text-xs font-bold rounded-lg transition-all bg-app-indigo text-white shadow-sm'
@@ -605,7 +674,9 @@
             const subtabs = document.getElementById('admin-subtabs');
             const controls = document.getElementById('timetable-controls');
             const vTimetable = document.getElementById('view-timetable');
+            const vPersonal = document.getElementById('view-personal');
             const vBands = document.getElementById('view-bands');
+            const vMembers = document.getElementById('view-members');
             const vStudios = document.getElementById('view-studios');
             const vBlocks = document.getElementById('view-blocks');
             const hint = document.getElementById('mode-hint-badge');
@@ -623,120 +694,116 @@
                 const showTT = state.adminSubtab === 'timetable';
                 controls.classList.toggle('hidden', !showTT);
                 vTimetable.classList.toggle('hidden', !showTT);
+                vPersonal.classList.add('hidden');
                 vBands.classList.toggle('hidden', state.adminSubtab !== 'bands');
+                vMembers.classList.toggle('hidden', state.adminSubtab !== 'members');
                 vStudios.classList.toggle('hidden', state.adminSubtab !== 'studios');
                 vBlocks.classList.toggle('hidden', state.adminSubtab !== 'blocks');
+            } else if (isPersonal) {
+                subtabs.classList.add('hidden');
+                controls.classList.add('hidden');
+                vTimetable.classList.add('hidden');
+                vPersonal.classList.remove('hidden');
+                vBands.classList.add('hidden');
+                vMembers.classList.add('hidden');
+                vStudios.classList.add('hidden');
+                vBlocks.classList.add('hidden');
             } else {
                 subtabs.classList.add('hidden');
                 controls.classList.remove('hidden');
                 vTimetable.classList.remove('hidden');
+                vPersonal.classList.add('hidden');
                 vBands.classList.add('hidden');
+                vMembers.classList.add('hidden');
                 vStudios.classList.add('hidden');
                 vBlocks.classList.add('hidden');
                 hint.textContent = '利用者モード：キャンセル不可';
                 hint.className = 'hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-600';
             }
 
-            renderTimetable();
+            if (isPersonal) {
+                renderPersonalPage();
+            } else {
+                renderTimetable();
+            }
             if (isAdmin && state.adminSubtab === 'bands') renderBandsAdmin();
+            if (isAdmin && state.adminSubtab === 'members') renderMembersAdmin();
             if (isAdmin && state.adminSubtab === 'studios') renderStudiosAdmin();
             if (isAdmin && state.adminSubtab === 'blocks') renderBlocksAdmin();
         }
 
-        function renderTimetable() {
-            const visibleStudios = state.currentArea === 'all'
-                ? state.studios
-                : state.studios.filter(s => s.area === state.currentArea);
-
-            let bookedCount = 0;
-            let blockedCount = 0;
-            visibleStudios.forEach(st => {
-                HOURS.forEach(h => {
-                    if (findBlock(state.currentDay, st.id, h)) blockedCount++;
-                    else if (findBooking(state.currentDay, st.id, h)) bookedCount++;
-                });
+        function renderPersonalPage() {
+            const members = getAllMemberStats();
+            const sel = document.getElementById('personal-member-select');
+            const prev = state.selectedPersonalMember;
+            sel.innerHTML = '<option value="">名前を選択してください</option>';
+            members.forEach(m => {
+                const o = document.createElement('option');
+                o.value = m.name;
+                o.textContent = m.name;
+                if (m.name === prev) o.selected = true;
+                sel.appendChild(o);
             });
-            document.getElementById('stat-free').textContent = Math.max(0, visibleStudios.length * HOURS.length - bookedCount - blockedCount);
-            document.getElementById('stat-booked').textContent = bookedCount;
 
-            const thead = document.getElementById('timetable-head');
-            thead.innerHTML = '';
-            const htr = document.createElement('tr');
-            const thTime = document.createElement('th');
-            thTime.className = 'sticky-col bg-slate-50 border-r border-slate-200 px-2 py-2.5 text-[11px] font-bold text-slate-500 w-16';
-            thTime.textContent = '時間';
-            htr.appendChild(thTime);
+            const container = document.getElementById('personal-schedule-container');
+            container.innerHTML = '';
 
-            visibleStudios.forEach(st => {
-                const th = document.createElement('th');
-                th.className = 'px-2 py-2 text-center border-r border-slate-100 last:border-r-0 min-w-[100px]';
-                const badges = [];
-                if (st.hasKeyboard) badges.push('<span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[9px] font-bold">🎹Key</span>');
-                if (st.hasSynth) badges.push('<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[9px] font-bold">🎛️Syn</span>');
-                th.innerHTML = `
-                    <div class="text-xs font-extrabold text-app-navy">${escapeHtml(st.name)}</div>
-                    <div class="flex flex-wrap items-center justify-center gap-1 mt-1">${badges.join('') || '<span class="text-[9px] text-slate-300">-</span>'}</div>
+            if (!prev) {
+                container.innerHTML = `
+                    <div class="md:col-span-3 bg-white rounded-2xl border border-dashed border-slate-300 p-10 text-center text-sm text-slate-400">
+                        <i class="fa-regular fa-user text-2xl mb-2 block text-slate-300"></i>
+                        上のリストから自分の名前を選択すると、3日間の練習予定が表示されます。
+                    </div>
                 `;
-                htr.appendChild(th);
-            });
-            thead.appendChild(htr);
+                return;
+            }
 
-            const tbody = document.getElementById('timetable-body');
-            tbody.innerHTML = '';
-            const q = state.searchQuery.trim().toLowerCase();
+            [1, 2, 3].forEach(day => {
+                const dayBookings = state.bookings
+                    .filter(b => b.day === day && (
+                        (b.type === 'solo' && b.soloName === prev) ||
+                        (Array.isArray(b.members) && b.members.includes(prev))
+                    ))
+                    .sort((a, b) => a.hour - b.hour);
 
-            HOURS.forEach(hour => {
-                const tr = document.createElement('tr');
-                const tdTime = document.createElement('td');
-                tdTime.className = 'sticky-col bg-slate-50/95 border-r border-slate-200 px-2 py-2 text-center text-xs font-bold text-slate-600';
-                tdTime.textContent = `${hour}:00`;
-                tr.appendChild(tdTime);
+                const col = document.createElement('div');
+                col.className = 'bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col';
+                col.innerHTML = `
+                    <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                        <h3 class="text-sm font-extrabold text-app-navy">${day}日目</h3>
+                        <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">${dayBookings.length}件</span>
+                    </div>
+                    <div class="p-3 space-y-2.5 flex-1"></div>
+                `;
+                const body = col.querySelector('.p-3');
 
-                visibleStudios.forEach(st => {
-                    const td = document.createElement('td');
-                    td.className = 'p-1 align-middle bg-white border-r border-slate-100 last:border-r-0';
-                    const block = findBlock(state.currentDay, st.id, hour);
-                    const booking = findBooking(state.currentDay, st.id, hour);
-
-                    if (block) {
-                        const div = document.createElement('div');
-                        div.className = 'w-full min-h-[52px] px-1.5 py-1 rounded-lg border border-slate-300 bg-slate-200/90 text-slate-600 flex flex-col items-center justify-center text-center select-none cursor-not-allowed';
-                        div.innerHTML = `
-                            <div class="text-[9px] font-bold text-slate-500 leading-none mb-1"><i class="fa-solid fa-ban mr-0.5"></i>利用不可</div>
-                            <div class="text-[11px] font-bold leading-tight truncate w-full">${escapeHtml(block.reason)}</div>
-                        `;
-                        td.appendChild(div);
-                    } else if (booking) {
-                        const isSolo = booking.type === 'solo';
-                        const title = isSolo ? booking.soloName : booking.bandName;
-                        const membersText = (booking.members || []).join(' ');
-                        const isHit = q && (title.toLowerCase().includes(q) || membersText.toLowerCase().includes(q));
-                        const btn = document.createElement('button');
-                        btn.type = 'button';
-                        btn.className = `w-full min-h-[52px] px-1.5 py-1 rounded-lg border text-left flex flex-col justify-center transition-all ${
+                if (dayBookings.length === 0) {
+                    body.innerHTML = '<div class="py-6 text-center text-xs text-slate-400">予定はありません</div>';
+                } else {
+                    dayBookings.forEach(b => {
+                        const st = state.studios.find(s => s.id === b.studioId);
+                        const isSolo = b.type === 'solo';
+                        const title = isSolo ? `${b.soloName}（個人練）` : b.bandName;
+                        const item = document.createElement('button');
+                        item.type = 'button';
+                        item.className = `w-full text-left p-3 rounded-xl border transition-all hover:shadow-sm ${
                             isSolo
-                                ? 'bg-app-soloBg border-app-soloBorder text-amber-900 hover:bg-amber-100'
-                                : 'bg-app-bookedBg border-app-bookedBorder text-blue-900 hover:bg-blue-100'
-                        } ${isHit ? 'ring-2 ring-rose-500 scale-[1.02]' : ''}`;
-                        btn.innerHTML = `
-                            <div class="flex items-center justify-between gap-1 w-full">
-                                <span class="text-[11px] font-bold truncate">${escapeHtml(title)}</span>
-                                ${isSolo ? '<span class="shrink-0 text-[9px] font-bold px-1 rounded bg-amber-200 text-amber-800">個人</span>' : ''}
+                                ? 'bg-app-soloBg border-app-soloBorder text-amber-950'
+                                : 'bg-app-bookedBg border-app-bookedBorder text-blue-950'
+                        }`;
+                        item.innerHTML = `
+                            <div class="flex items-center justify-between gap-2 mb-1">
+                                <span class="text-xs font-extrabold">${b.hour}:00〜${b.hour + 1}:00</span>
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-white/80 border border-slate-200 text-app-navy">${escapeHtml(st ? st.name : b.studioId)}</span>
                             </div>
+                            <div class="text-sm font-bold truncate">${escapeHtml(title)}</div>
+                            ${!isSolo ? `<div class="text-[10px] text-slate-600 mt-1 truncate">メンバー: ${(b.members || []).map(escapeHtml).join(', ')}</div>` : ''}
                         `;
-                        btn.addEventListener('click', () => openDetailModal(booking.id));
-                        td.appendChild(btn);
-                    } else {
-                        const btn = document.createElement('button');
-                        btn.type = 'button';
-                        btn.className = 'w-full min-h-[52px] rounded-lg border border-dashed border-slate-200 text-slate-300 hover:border-app-teal hover:bg-teal-50/50 hover:text-app-teal transition-all flex items-center justify-center';
-                        btn.innerHTML = '<i class="fa-solid fa-plus text-xs"></i>';
-                        btn.addEventListener('click', () => openCreateModal(state.currentDay, st, hour));
-                        td.appendChild(btn);
-                    }
-                    tr.appendChild(td);
-                });
-                tbody.appendChild(tr);
+                        item.addEventListener('click', () => openDetailModal(b.id));
+                        body.appendChild(item);
+                    });
+                }
+                container.appendChild(col);
             });
         }
 
@@ -751,9 +818,15 @@
             state.bands.forEach(b => {
                 const row = document.createElement('div');
                 row.className = 'p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50';
+                const gearBadges = [];
+                if (b.usesKeyboard) gearBadges.push('<span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 border border-teal-200 text-[10px] font-bold">🎹Key</span>');
+                if (b.usesSynth) gearBadges.push('<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">🎛️Syn</span>');
                 row.innerHTML = `
                     <div class="min-w-0">
-                        <div class="text-sm font-bold text-app-navy">${escapeHtml(b.name)}</div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="text-sm font-bold text-app-navy">${escapeHtml(b.name)}</span>
+                            ${gearBadges.join('')}
+                        </div>
                         <div class="text-xs text-slate-500 mt-0.5">${(b.members || []).map(escapeHtml).join('、')}</div>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
@@ -765,6 +838,8 @@
                     document.getElementById('band-edit-id').value = b.id;
                     document.getElementById('band-name-input').value = b.name;
                     document.getElementById('band-members-input').value = (b.members || []).join(', ');
+                    document.getElementById('band-use-kb').checked = !!b.usesKeyboard;
+                    document.getElementById('band-use-syn').checked = !!b.usesSynth;
                     document.getElementById('band-form-title').textContent = 'バンド情報を編集';
                     document.getElementById('band-submit-btn').textContent = '更新する';
                     document.getElementById('band-cancel-edit-btn').classList.remove('hidden');
@@ -775,6 +850,64 @@
                         showToast('バンドを削除しました', 'info');
                     });
                 });
+                listEl.appendChild(row);
+            });
+        }
+
+        function getAllMemberStats() {
+            const map = new Map();
+            state.bands.forEach(b => {
+                (b.members || []).forEach(m => {
+                    if (!map.has(m)) map.set(m, { name: m, bands: new Set(), soloCount: 0 });
+                    map.get(m).bands.add(b.name);
+                });
+            });
+            state.bookings.forEach(bk => {
+                if (bk.type === 'solo' && bk.soloName) {
+                    const m = bk.soloName;
+                    if (!map.has(m)) map.set(m, { name: m, bands: new Set(), soloCount: 0 });
+                    map.get(m).soloCount++;
+                }
+            });
+            return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+        }
+
+        function renderMembersAdmin() {
+            const members = getAllMemberStats();
+            document.getElementById('member-count-badge').textContent = `${members.length}名`;
+
+            const fromSel = document.getElementById('merge-from-select');
+            const toSel = document.getElementById('merge-to-select');
+            fromSel.innerHTML = '';
+            toSel.innerHTML = '';
+            members.forEach(m => {
+                const o1 = document.createElement('option');
+                o1.value = m.name; o1.textContent = m.name;
+                fromSel.appendChild(o1);
+                const o2 = document.createElement('option');
+                o2.value = m.name; o2.textContent = m.name;
+                toSel.appendChild(o2);
+            });
+
+            const listEl = document.getElementById('members-list');
+            listEl.innerHTML = '';
+            if (members.length === 0) {
+                listEl.innerHTML = '<div class="p-6 text-center text-xs text-slate-400">メンバーが登録されていません。</div>';
+                return;
+            }
+            members.forEach(m => {
+                const bandList = Array.from(m.bands);
+                const row = document.createElement('div');
+                row.className = 'p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50';
+                row.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="text-sm font-bold text-app-navy">${escapeHtml(m.name)}</div>
+                        <div class="text-xs text-slate-500 mt-0.5">
+                            所属バンド: ${bandList.length > 0 ? bandList.map(escapeHtml).join('、') : 'なし'}
+                            ${m.soloCount > 0 ? ` / 個人練予約: ${m.soloCount}件` : ''}
+                        </div>
+                    </div>
+                `;
                 listEl.appendChild(row);
             });
         }
@@ -821,7 +954,7 @@
                     o.value = h; o.textContent = `${h}:00`;
                     startSel.appendChild(o);
                 });
-                for (let h = 10; h <= 22; h++) {
+                for (let h = 1; h <= 24; h++) {
                     const o = document.createElement('option');
                     o.value = h; o.textContent = `${h}:00`;
                     endSel.appendChild(o);
@@ -932,7 +1065,8 @@
             document.getElementById('solo-input-group').classList.toggle('hidden', isBand);
 
             const band = state.bands.find(b => b.id === document.getElementById('booking-band-select').value);
-            document.getElementById('booking-band-members').textContent = band ? `メンバー：${(band.members || []).join(', ')}` : '※管理者画面でバンドを登録してください';
+            const gearNote = band ? `${band.usesKeyboard ? ' / 🎹Key使用' : ''}${band.usesSynth ? ' / 🎛️Syn使用' : ''}` : '';
+            document.getElementById('booking-band-members').textContent = band ? `メンバー：${(band.members || []).join(', ')}${gearNote}` : '※管理者画面でバンドを登録してください';
             checkModalConflicts();
         }
 
@@ -955,6 +1089,11 @@
 
         function bindEvents() {
             document.getElementById('mode-user-btn').addEventListener('click', () => { state.mode = 'user'; render(); });
+            document.getElementById('mode-personal-btn').addEventListener('click', () => { state.mode = 'personal'; render(); });
+            document.getElementById('personal-member-select').addEventListener('change', (e) => {
+                state.selectedPersonalMember = e.target.value;
+                renderPersonalPage();
+            });
             document.getElementById('mode-admin-btn').addEventListener('click', () => {
                 if (state.adminUnlocked) { state.mode = 'admin'; render(); }
                 else {
@@ -1029,7 +1168,8 @@
                     if (!band) { showToast('バンドを選択してください', 'error'); return; }
                     await setDoc(docRef('bookings', id), {
                         id, day, studioId: studio.id, hour, type: 'band',
-                        bandId: band.id, bandName: band.name, members: band.members || []
+                        bandId: band.id, bandName: band.name, members: band.members || [],
+                        usesKeyboard: !!band.usesKeyboard, usesSynth: !!band.usesSynth
                     });
                 } else {
                     const soloName = document.getElementById('booking-solo-input').value.trim();
@@ -1071,6 +1211,8 @@
             document.getElementById('band-cancel-edit-btn').addEventListener('click', () => {
                 document.getElementById('band-edit-id').value = '';
                 document.getElementById('band-form').reset();
+                document.getElementById('band-use-kb').checked = false;
+                document.getElementById('band-use-syn').checked = false;
                 document.getElementById('band-form-title').textContent = 'バンド・メンバーを登録';
                 document.getElementById('band-submit-btn').textContent = '追加する';
                 document.getElementById('band-cancel-edit-btn').classList.add('hidden');
@@ -1080,10 +1222,47 @@
                 const editId = document.getElementById('band-edit-id').value;
                 const name = document.getElementById('band-name-input').value.trim();
                 const members = document.getElementById('band-members-input').value.split(/[,、]/).map(s => s.trim()).filter(Boolean);
+                const usesKeyboard = document.getElementById('band-use-kb').checked;
+                const usesSynth = document.getElementById('band-use-syn').checked;
                 const id = editId || `band-${Date.now()}`;
-                await setDoc(docRef('bands', id), { id, name, members });
+                await setDoc(docRef('bands', id), { id, name, members, usesKeyboard, usesSynth });
                 document.getElementById('band-cancel-edit-btn').click();
                 showToast(editId ? 'バンドを更新しました' : 'バンドを追加しました');
+            });
+
+            // メンバー同一人物統合
+            document.getElementById('member-merge-form').addEventListener('submit', (e) => {
+                e.preventDefault();
+                const fromName = document.getElementById('merge-from-select').value;
+                const toName = document.getElementById('merge-to-select').value;
+                if (!fromName || !toName) return;
+                if (fromName === toName) {
+                    showToast('異なる名前を選択してください', 'error');
+                    return;
+                }
+                openConfirm('同一人物として統合しますか？', `「${fromName}」を「${toName}」に統一します。全バンド・全予約データが更新されます。`, async () => {
+                    for (const b of state.bands) {
+                        const list = b.members || [];
+                        if (list.includes(fromName)) {
+                            const updated = [...new Set(list.map(m => m === fromName ? toName : m))];
+                            await setDoc(docRef('bands', b.id), { ...b, members: updated });
+                        }
+                    }
+                    for (const bk of state.bookings) {
+                        let changed = false;
+                        const updated = { ...bk };
+                        if (Array.isArray(bk.members) && bk.members.includes(fromName)) {
+                            updated.members = [...new Set(bk.members.map(m => m === fromName ? toName : m))];
+                            changed = true;
+                        }
+                        if (bk.type === 'solo' && bk.soloName === fromName) {
+                            updated.soloName = toName;
+                            changed = true;
+                        }
+                        if (changed) await setDoc(docRef('bookings', bk.id), updated);
+                    }
+                    showToast(`「${fromName}」を「${toName}」に統合しました`);
+                });
             });
 
             // 利用不可時間登録
