@@ -577,6 +577,36 @@
             return doc(db, 'artifacts', appId, 'public', 'data', name, id);
         }
 
+        async function safeSetDoc(colName, id, data) {
+            if (!user || !db) {
+                showToast('クラウドに未接続です。少し待ってから再度お試しください。', 'error');
+                return false;
+            }
+            try {
+                await setDoc(docRef(colName, id), data);
+                return true;
+            } catch (err) {
+                console.error(`safeSetDoc error (${colName}/${id}):`, err);
+                showToast(`保存エラー: ${err.code || err.message}`, 'error');
+                return false;
+            }
+        }
+
+        async function safeDeleteDoc(colName, id) {
+            if (!user || !db) {
+                showToast('クラウドに未接続です。少し待ってから再度お試しください。', 'error');
+                return false;
+            }
+            try {
+                await deleteDoc(docRef(colName, id));
+                return true;
+            } catch (err) {
+                console.error(`safeDeleteDoc error (${colName}/${id}):`, err);
+                showToast(`削除エラー: ${err.code || err.message}`, 'error');
+                return false;
+            }
+        }
+
         function setSyncStatus(status, text) {
             const dot = document.getElementById('sync-dot');
             const label = document.getElementById('sync-text');
@@ -1093,6 +1123,104 @@
                 startSel.value = '9';
                 endSel.value = '22';
             }
+        }
+
+        function renderStudiosAdmin() {
+            const grid = document.getElementById('studios-admin-grid');
+            if (!grid) return;
+            grid.innerHTML = '';
+            state.studios.forEach(st => {
+                const card = document.createElement('div');
+                card.className = 'p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5';
+                card.innerHTML = `
+                    <div class="flex items-center justify-between">
+                        <div class="text-sm font-extrabold text-app-navy">${escapeHtml(st.name)}</div>
+                        <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">${st.area === 'main' ? '本館' : '別館'}</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-3 text-xs font-bold text-slate-700">
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input type="checkbox" class="studio-kb-toggle w-4 h-4 rounded border-slate-300 text-teal-600" ${st.hasKeyboard ? 'checked' : ''}>
+                            <span>🎹 キーボード有</span>
+                        </label>
+                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                            <input type="checkbox" class="studio-syn-toggle w-4 h-4 rounded border-slate-300 text-purple-600" ${st.hasSynth ? 'checked' : ''}>
+                            <span>🎛️ シンセ有</span>
+                        </label>
+                    </div>
+                    <input type="text" class="studio-memo-input w-full px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg outline-none focus:border-app-teal" placeholder="機材メモ（任意）" value="${escapeHtml(st.memo || '')}">
+                    <button type="button" class="studio-save-btn w-full py-1.5 text-xs font-bold text-white bg-app-teal hover:bg-teal-700 rounded-lg transition-colors">保存</button>
+                `;
+                card.querySelector('.studio-save-btn').addEventListener('click', async () => {
+                    const updated = {
+                        ...st,
+                        hasKeyboard: card.querySelector('.studio-kb-toggle').checked,
+                        hasSynth: card.querySelector('.studio-syn-toggle').checked,
+                        memo: card.querySelector('.studio-memo-input').value.trim()
+                    };
+                    if (await safeSetDoc('studios', st.id, updated)) {
+                        showToast(`${st.name} の機材情報を保存しました`);
+                    }
+                });
+                grid.appendChild(card);
+            });
+        }
+
+        function renderBlocksAdmin() {
+            const startSel = document.getElementById('block-start');
+            const endSel = document.getElementById('block-end');
+            const studioSel = document.getElementById('block-studio');
+            if (startSel && startSel.options.length === 0) {
+                HOURS.forEach(h => {
+                    const o = document.createElement('option');
+                    o.value = h; o.textContent = `${h}:00`;
+                    startSel.appendChild(o);
+                });
+                for (let h = 1; h <= 24; h++) {
+                    const o = document.createElement('option');
+                    o.value = h; o.textContent = `${h}:00`;
+                    endSel.appendChild(o);
+                }
+                startSel.value = '18';
+                endSel.value = '20';
+            }
+            if (studioSel) {
+                const prev = studioSel.value;
+                studioSel.innerHTML = '<option value="all">全スタジオ</option>';
+                state.studios.forEach(st => {
+                    const o = document.createElement('option');
+                    o.value = st.id; o.textContent = st.name;
+                    studioSel.appendChild(o);
+                });
+                if ([...studioSel.options].some(o => o.value === prev)) studioSel.value = prev;
+            }
+
+            const badge = document.getElementById('block-count-badge');
+            if (badge) badge.textContent = `${state.blocks.length}件`;
+            const listEl = document.getElementById('blocks-list');
+            if (!listEl) return;
+            listEl.innerHTML = '';
+            if (state.blocks.length === 0) {
+                listEl.innerHTML = '<div class="p-6 text-center text-xs text-slate-400">利用不可時間は設定されていません。</div>';
+                return;
+            }
+            state.blocks.forEach(bl => {
+                const st = bl.studioId === 'all' ? '全スタジオ' : (state.studios.find(s => s.id === bl.studioId)?.name || bl.studioId);
+                const row = document.createElement('div');
+                row.className = 'p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50';
+                row.innerHTML = `
+                    <div class="min-w-0">
+                        <div class="text-sm font-bold text-app-navy">${bl.day}日目 ${bl.startHour}:00〜${bl.endHour}:00 / ${escapeHtml(st)}</div>
+                        <div class="text-xs text-slate-500 mt-0.5">理由：${escapeHtml(bl.reason)}</div>
+                    </div>
+                    <button type="button" class="del-block-btn px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 hover:bg-red-100 rounded-lg">解除</button>
+                `;
+                row.querySelector('.del-block-btn').addEventListener('click', () => {
+                    openConfirm('利用不可時間を解除しますか？', `${bl.day}日目 ${bl.startHour}:00〜${bl.endHour}:00（${bl.reason}）を解除します。`, async () => {
+                        if (await safeDeleteDoc('blocks', bl.id)) showToast('利用不可時間を解除しました', 'info');
+                    });
+                });
+                listEl.appendChild(row);
+            });
         }
 
         async function runAutoAssign(startHour, endHour, clearExisting) {
