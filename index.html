@@ -347,7 +347,9 @@
                     </h2>
                     <ul class="text-[11px] text-slate-600 list-disc list-inside mt-1 space-y-0.5">
                         <li>キーボード／シンセ使用バンドは機材が揃った部屋のみ割り振り（絶対条件）</li>
+                        <li>キーボードがある部屋は<strong>キーボード使用バンド専用</strong>（不使用バンドは割り振らない）</li>
                         <li>1日目と2日目でなるべく1回ずつ、連続する<strong>2時間ごとの交代</strong>で割り振り</li>
+                        <li>1日目にどうしても入れない場合は、2日目に<strong>5時間以上空けて2回</strong>割り振り</li>
                         <li>「別室練習（ホール）」のバンドは予約表の枠を使わず、<strong>2日目のみ</strong>「ホール（別室）」に割り振り</li>
                     </ul>
                 </div>
@@ -488,7 +490,7 @@
 
         // ご自身のFirebase設定に置き換えてください
         const customFirebaseConfig = {
-  apiKey: "AIzaSyAxm3hXfFbW0JrcTdmkhrD8em20qyvMklA",
+            apiKey: "AIzaSyAxm3hXfFbW0JrcTdmkhrD8em20qyvMklA",
   authDomain: "stdio-b1eb9.firebaseapp.com",
   projectId: "stdio-b1eb9",
   storageBucket: "stdio-b1eb9.firebasestorage.app",
@@ -1191,6 +1193,78 @@
             const warnings = [];
             let assignedCount = 0;
 
+            // 1日目に割り当てに失敗した通常バンドを記録（2日目に5時間以上空けて2回目を試みる）
+            const failedDay1Bands = new Set();
+
+            // 指定したバンド・日程・開始時刻（2時間枠）で配置できるか試みる共通ヘルパー
+            const tryPlaceBand = async (band, day, isHallBand, candidateHours, eligibleStudios, minGapHours = 0) => {
+                // 同じ日・同じバンドの既存開始時刻（2時間枠単位で代表を取得）
+                const existingSameDayHours = workingBookings
+                    .filter(b => Number(b.day) === day && b.type === 'band' && b.bandId === band.id)
+                    .map(b => Number(b.hour));
+
+                for (const hour of candidateHours) {
+                    // 2回目の場合、既存枠と指定時間（5時間）以上の間隔があるかチェック
+                    if (minGapHours > 0 && existingSameDayHours.length > 0) {
+                        const tooClose = existingSameDayHours.some(eh => Math.abs(hour - eh) < minGapHours + 2);
+                        // 例: 1回目が10:00-12:00(eh=10,11)の場合、2回目が17:00-19:00(hour=17)なら 17-12=5時間空き
+                        const isGapOk = existingSameDayHours.every(eh => {
+                            const existingEnd = eh + 1;
+                            const newEnd = hour + 2;
+                            return hour - existingEnd >= minGapHours || eh - newEnd >= minGapHours;
+                        });
+                        if (tooClose && !isGapOk) continue;
+                    }
+
+                    if (hasMemberConflict(day, hour, band.members) || hasMemberConflict(day, hour + 1, band.members)) continue;
+
+                    for (const st of eligibleStudios) {
+                        if (!isHallBand && (findBlock(day, st.id, hour) || findBlock(day, st.id, hour + 1))) continue;
+                        if (hasSlot(day, st.id, hour) || hasSlot(day, st.id, hour + 1)) continue;
+
+                        const base = {
+                            day,
+                            studioId: st.id,
+                            type: 'band',
+                            bandId: band.id,
+                            bandName: band.name,
+                            members: band.members || [],
+                            isPrivate: isHallBand,
+                        };
+                        const id1 = `bk-${day}-${st.id}-${hour}`;
+                        const id2 = `bk-${day}-${st.id}-${hour + 1}`;
+                        await safeSetDoc('bookings', id1, { ...base, hour });
+                        await safeSetDoc('bookings', id2, { ...base, hour: hour + 1 });
+                        workingBookings.push({ id: id1, ...base, hour });
+                        workingBookings.push({ id: id2, ...base, hour: hour + 1 });
+                        assignedCount++;
+                        return true;
+                    }
+                }
+                return false;
+            };
+
+            const getEligibleStudios = (band, isHallBand) => {
+                if (isHallBand) {
+                    return [{ id: 'hall', name: 'ホール（別室）', hasKeyboard: false, hasSynth: false }];
+                }
+                return state.studios
+                    .filter(st => {
+                        // キーボード使用バンドはキーボードがある部屋のみ
+                        if (band.usesKeyboard && !st.hasKeyboard) return false;
+                        // キーボード不使用バンドはキーボードがある部屋を絶対に除外（専用化）
+                        if (!band.usesKeyboard && st.hasKeyboard) return false;
+                        // シンセ使用バンドはシンセがある部屋のみ
+                        if (band.usesSynth && !st.hasSynth) return false;
+                        return true;
+                    })
+                    // シンセが不要なバンドは、シンセがない部屋を優先
+                    .sort((a, b) => {
+                        const wasteScore = (st) => (!band.usesSynth && st.hasSynth ? 1 : 0);
+                        return wasteScore(a) - wasteScore(b);
+                    });
+            };
+
             for (const day of [1, 2]) {
                 const dayHours = getDayHours(day);
                 const minH = Math.max(dayHours[0], startHour);
@@ -1201,76 +1275,59 @@
 
                 const midnightStarts = day === 2 ? [0, 2, 4] : [];
 
+                const sortByLoad = (hours) => [...hours].sort((h1, h2) => {
+                    const load = (h) => workingBookings.filter(b => Number(b.day) === day && Number(b.hour) === h).length;
+                    return load(h1) - load(h2) || h1 - h2;
+                });
+
                 for (const band of sortedBands) {
                     const isHallBand = !!band.isPrivate;
                     if (isHallBand && day !== 2) continue;
 
-                    const eligibleStudios = isHallBand
-                        ? [{ id: 'hall', name: 'ホール（別室）', hasKeyboard: false, hasSynth: false }]
-                        : state.studios
-                            .filter(st => {
-                                if (band.usesKeyboard && !st.hasKeyboard) return false;
-                                if (band.usesSynth && !st.hasSynth) return false;
-                                return true;
-                            })
-                            // 機材が不要なバンドは、機材が少ない部屋を優先（温存戦略）
-                            .sort((a, b) => {
-                                const wasteScore = (st) =>
-                                    (!band.usesKeyboard && st.hasKeyboard ? 1 : 0) +
-                                    (!band.usesSynth && st.hasSynth ? 1 : 0);
-                                return wasteScore(a) - wasteScore(b);
-                            });
-
+                    const eligibleStudios = getEligibleStudios(band, isHallBand);
                     if (eligibleStudios.length === 0) {
-                        warnings.push(`${day}日目「${band.name}」：機材条件に合う部屋がありません`);
+                        const reason = band.usesKeyboard
+                            ? 'キーボードありの部屋がありません'
+                            : 'キーボードなしの部屋がありません';
+                        warnings.push(`${day}日目「${band.name}」：${reason}`);
+                        if (day === 1 && !isHallBand) failedDay1Bands.add(band.id);
                         continue;
                     }
-
-                    // 同じ時間帯に予約が集中しないよう、利用数が少ない時間帯を優先
-                    const sortByLoad = (hours) => [...hours].sort((h1, h2) => {
-                        const load = (h) => workingBookings.filter(b => Number(b.day) === day && Number(b.hour) === h).length;
-                        return load(h1) - load(h2) || h1 - h2;
-                    });
 
                     const candidateHours = midnightIds.has(band.id)
                         ? [...sortByLoad(midnightStarts), ...sortByLoad(normalStarts)]
                         : sortByLoad(normalStarts);
 
-                    let placed = false;
-                    for (const hour of candidateHours) {
-                        if (hasMemberConflict(day, hour, band.members) || hasMemberConflict(day, hour + 1, band.members)) continue;
-
-                        for (const st of eligibleStudios) {
-                            if (!isHallBand && (findBlock(day, st.id, hour) || findBlock(day, st.id, hour + 1))) continue;
-                            if (hasSlot(day, st.id, hour) || hasSlot(day, st.id, hour + 1)) continue;
-
-                            const base = {
-                                day,
-                                studioId: st.id,
-                                type: 'band',
-                                bandId: band.id,
-                                bandName: band.name,
-                                members: band.members || [],
-                                isPrivate: isHallBand,
-                            };
-                            const id1 = `bk-${day}-${st.id}-${hour}`;
-                            const id2 = `bk-${day}-${st.id}-${hour + 1}`;
-                            await safeSetDoc('bookings', id1, { ...base, hour });
-                            await safeSetDoc('bookings', id2, { ...base, hour: hour + 1 });
-                            workingBookings.push({ id: id1, ...base, hour });
-                            workingBookings.push({ id: id2, ...base, hour: hour + 1 });
-                            assignedCount++;
-                            placed = true;
-                            break;
-                        }
-                        if (placed) break;
-                    }
+                    const placed = await tryPlaceBand(band, day, isHallBand, candidateHours, eligibleStudios);
 
                     if (!placed) {
-                        const reason = (band.usesKeyboard || band.usesSynth)
-                            ? '機材あり部屋が満杯（またはメンバー重複）'
-                            : '空き2時間枠が不足（またはメンバー重複）';
-                        warnings.push(`${day}日目「${band.name}」：${reason}`);
+                        if (day === 1 && !isHallBand) {
+                            failedDay1Bands.add(band.id);
+                            warnings.push(`1日目「${band.name}」：空き枠なし（2日目に5時間以上空けて2回目を試みます）`);
+                        } else {
+                            const reason = (band.usesKeyboard || band.usesSynth)
+                                ? '機材あり部屋が満杯（またはメンバー重複）'
+                                : '空き2時間枠が不足（またはメンバー重複）';
+                            warnings.push(`${day}日目「${band.name}」：${reason}`);
+                        }
+                    }
+                }
+
+                // 2日目：1日目に割り当てできなかったバンドについて、5時間以上空けて2回目を割り振る
+                if (day === 2 && failedDay1Bands.size > 0) {
+                    for (const band of sortedBands) {
+                        if (!failedDay1Bands.has(band.id)) continue;
+                        const eligibleStudios = getEligibleStudios(band, false);
+                        if (eligibleStudios.length === 0) continue;
+
+                        const candidateHours = midnightIds.has(band.id)
+                            ? [...sortByLoad(midnightStarts), ...sortByLoad(normalStarts)]
+                            : sortByLoad(normalStarts);
+
+                        const placed2nd = await tryPlaceBand(band, 2, false, candidateHours, eligibleStudios, 5);
+                        if (!placed2nd) {
+                            warnings.push(`2日目（2回目代替）「${band.name}」：5時間以上空けた空き枠がありませんでした`);
+                        }
                     }
                 }
             }
